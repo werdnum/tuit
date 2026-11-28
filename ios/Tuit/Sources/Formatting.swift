@@ -447,13 +447,17 @@ struct MarkdownView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let content = VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
+        #if os(watchOS)
+        content
+        #else
+        content.textSelection(.enabled)
+        #endif
     }
 
     @ViewBuilder
@@ -514,6 +518,13 @@ struct MarkdownView: View {
                 .padding(.vertical, 2)
             }
         case .details(let summary, let inner):
+            #if os(watchOS)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(Fmt.inlineMarkdown(summary))
+                    .fontWeight(.medium)
+                MarkdownView(blocks: inner)
+            }
+            #else
             DisclosureGroup {
                 MarkdownView(blocks: inner)
                     .padding(.top, 4)
@@ -521,6 +532,7 @@ struct MarkdownView: View {
                 Text(Fmt.inlineMarkdown(summary))
                     .fontWeight(.medium)
             }
+            #endif
         case .divider:
             Divider()
         }
