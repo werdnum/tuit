@@ -281,7 +281,7 @@ test("task actions are grouped by intent and snooze, shelve and reopen cleanly",
 
   await expect(page.getByRole("region", { name: "Progress" })).toBeVisible();
   const forYou = page.getByRole("region", { name: "For you" });
-  await expect(forYou).toContainText("Only affects your Now");
+  await expect(forYou).toContainText("Doesn't change it for others");
   const closeGroup = page.getByRole("region", { name: "Close without doing" });
   await expect(closeGroup).toBeVisible();
 

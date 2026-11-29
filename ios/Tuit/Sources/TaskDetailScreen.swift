@@ -349,7 +349,7 @@ struct TaskDetailScreen: View {
             } header: {
                 Text("For you")
             } footer: {
-                Text("Only affects your own Now list.")
+                Text("Personal to you — doesn't change the task for others.")
             }
 
             Section("Close without doing") {

@@ -629,7 +629,7 @@ export function detailPage(
       <section class="action-section" aria-label="For you">
         <div class="action-head-row">
           <h2 class="action-heading">For you</h2>
-          <span class="action-note">Only affects your Now</span>
+          <span class="action-note">Doesn't change it for others</span>
         </div>
         <div class="action-group">
           <div class="action-pad">
