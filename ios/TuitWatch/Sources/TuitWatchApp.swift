@@ -41,6 +41,8 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
 
     static func scheduleBackgroundRefresh() {
         let next = Date.now.addingTimeInterval(30 * 60)
-        WKApplication.shared().scheduleBackgroundRefresh(withPreferredDate: next, userInfo: nil) { _ in }
+        // WatchKit may invoke scheduledCompletion off the main queue; mark @Sendable so Swift
+        // doesn't attach a MainActor runtime isolation check.
+        WKApplication.shared().scheduleBackgroundRefresh(withPreferredDate: next, userInfo: nil) { @Sendable _ in }
     }
 }

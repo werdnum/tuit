@@ -126,7 +126,7 @@ final class Session {
             // A Universal Link iOS only hands to this app, because the server's
             // apple-app-site-association names it. A tuit:// scheme could be claimed by any app.
             callback: .https(host: host, path: Self.callbackPath)
-        ) { [weak self] url, err in
+        ) { @Sendable [weak self] url, err in
             Task { @MainActor in
                 await self?.finishSignIn(provider, redirect: redirect, callback: url, error: err, verifier: verifier, state: state)
             }
