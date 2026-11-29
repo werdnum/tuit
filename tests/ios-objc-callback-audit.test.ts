@@ -49,6 +49,25 @@ _$s4Tuit7SessionC11startSignInyyYaFy10Foundation3URLVSg_s5Error_pSgtcfU_:
     ]);
   });
 
+  it("flags an explicitly @MainActor @Sendable closure with an executor check", () => {
+    const disasm = `
+_$s4Tuit9WatchSyncC25registerBackgroundRefreshyyFZ:
+    100: adrp x8, __NSConcreteStackBlock@GOTPAGE
+    104: adrp x8, _$sSo6BGTaskCIegg_ABIeyBy_TR@PAGE
+    108: adrp x8, _$s4Tuit9WatchSyncC25registerBackgroundRefreshyyFZySo6BGTaskCYbcfU_@PAGE
+    10c: ret
+_$s4Tuit9WatchSyncC25registerBackgroundRefreshyyFZySo6BGTaskCYbcfU_:
+    200: bl _swift_task_isCurrentExecutor
+    204: ret
+`;
+    expect(findBridgedMainActorCallbacks(disasm)).toEqual([
+      {
+        caller: "_$s4Tuit9WatchSyncC25registerBackgroundRefreshyyFZ",
+        callback: "_$s4Tuit9WatchSyncC25registerBackgroundRefreshyyFZySo6BGTaskCYbcfU_",
+      },
+    ]);
+  });
+
   it("allows @Sendable, non-escaping, and nonisolated closures", () => {
     const disasm = `
 _$s4Tuit9WatchSyncC25registerBackgroundRefreshyyFZ:

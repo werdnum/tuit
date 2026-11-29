@@ -44,13 +44,16 @@ const CALL_INSTRUCTION_RE = /^\s*[0-9a-f]+:\s+.*\b(?:bl|callq?|b|jmp)\b.*(_\$s[A
  * Swift mangled suffixes that cannot be a synchronous escaping Objective-C callback:
  * - `XEfU\d*_`: non-escaping closure (e.g. `Array.map`, `SwiftUI.VStack` builders)
  * - `YacfU\d*_`: `async` closure (e.g. `Task { ... }` body)
- * - `YbcfU\d*_`: `@Sendable` closure (nonisolated by construction)
  * - `TY\d+_` / `TQ\d+_` / `Tu`: async split/resume functions and async function pointers
  * - `W[A-Za-z]{1,2}`: value witness / protocol witness helpers
+ *
+ * Note: `@Sendable` closures (`YbcfU\d*_`) are intentionally NOT ignored here—an explicitly
+ * `@MainActor @Sendable` closure still carries a dynamic executor check and must be flagged,
+ * while nonisolated `@Sendable` closures pass naturally because they are not in `executorChecked`.
  */
 function isIgnoredTargetSymbol(sym: string): boolean {
   return (
-    /(?:XEfU|YacfU|YbcfU)\d*_?$/.test(sym) ||
+    /(?:XEfU|YacfU)\d*_?$/.test(sym) ||
     /(?:TY\d+_|TQ\d+_|Tu|W[A-Za-z]{1,2}|fD|fd|fZ|N|Mn|Ma)$/.test(sym)
   );
 }
