@@ -29,6 +29,12 @@ const CSS = `
   --urgent: #b4460f;
   --urgent-soft: rgba(212, 98, 26, 0.12);
   --danger: #c0352b;
+  --danger-soft: rgba(192, 53, 43, 0.12);
+  --blue: #1a6bc4;
+  --blue-soft: rgba(26, 107, 196, 0.12);
+  --indigo: #5856d6;
+  --indigo-soft: rgba(88, 86, 214, 0.12);
+  --muted-soft: rgba(110, 110, 115, 0.12);
   --agent: #6b4fbb;
   --agent-soft: rgba(107, 79, 187, 0.12);
   --tabbar: rgba(249, 249, 251, 0.92);
@@ -50,6 +56,12 @@ const CSS = `
     --urgent: #ff9f5a;
     --urgent-soft: rgba(255, 159, 90, 0.14);
     --danger: #ff6b61;
+    --danger-soft: rgba(255, 107, 97, 0.16);
+    --blue: #5ca8ff;
+    --blue-soft: rgba(92, 168, 255, 0.16);
+    --indigo: #8f8dff;
+    --indigo-soft: rgba(143, 141, 255, 0.16);
+    --muted-soft: rgba(152, 152, 159, 0.18);
     --agent: #b9a6ff;
     --agent-soft: rgba(185, 166, 255, 0.16);
     --tabbar: rgba(22, 22, 24, 0.92);
@@ -155,6 +167,7 @@ button, .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-align: center;
 }
 button.primary, .btn.primary { background: var(--accent); color: var(--on-accent); }
+button.primary svg, .btn.primary svg { width: 19px; height: 19px; flex: none; }
 button.quiet, .btn.quiet { background: transparent; font-weight: 500; }
 button.danger { color: var(--danger); background: rgba(192, 53, 43, 0.1); }
 button.wide, .btn.wide { width: 100%; }
@@ -222,6 +235,42 @@ details.sheet > .body { padding: 0 16px 14px; }
 .verbs details.sheet > summary::after { content: none; }
 .verbs details[open] > summary { color: var(--accent); font-weight: 600; }
 .verbs > form > button { background: var(--card); color: var(--text); font-weight: 500; border-radius: var(--radius); }
+.finish-block { margin-top: 14px; }
+.finish-block > .actions { margin-top: 0; }
+.action-section { margin-top: 20px; }
+.action-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 4px 8px; }
+.action-heading { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 4px 8px; }
+.action-head-row .action-heading { margin: 0; }
+.action-note { font-size: 13px; color: var(--muted); }
+.action-group { background: var(--card); border-radius: var(--radius); overflow: hidden; }
+.action-group.compact { margin-top: 8px; }
+.action-group > * + * { border-top: 0.5px solid var(--line); }
+.action-pad { padding: 12px 14px; }
+.action-row { margin: 0; }
+details.action-row > summary, button.action-btn {
+  list-style: none; display: flex; align-items: center; justify-content: flex-start; gap: 12px;
+  width: 100%; min-height: 54px; padding: 10px 14px; background: transparent; color: var(--text);
+  text-align: left; font-weight: 500; border-radius: 0; cursor: pointer;
+}
+details.action-row > summary::-webkit-details-marker { display: none; }
+details.action-row > summary::after { content: "›"; color: var(--muted); font-size: 22px; line-height: 1; margin-left: auto; transition: transform 0.15s; }
+details.action-row[open] > summary::after { transform: rotate(90deg); color: var(--accent); }
+details.action-row[open] > summary .act-title:not(.danger) { color: var(--accent); }
+details.action-row > .body { padding: 2px 14px 14px; }
+button.action-btn:active { background: var(--seg-track); }
+.act-ico { flex: none; width: 32px; height: 32px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; }
+.act-ico svg { width: 18px; height: 18px; }
+.act-ico.accent { background: var(--accent-soft); color: var(--accent); }
+.act-ico.blue { background: var(--blue-soft); color: var(--blue); }
+.act-ico.warm { background: var(--urgent-soft); color: var(--urgent); }
+.act-ico.indigo { background: var(--indigo-soft); color: var(--indigo); }
+.act-ico.muted { background: var(--muted-soft); color: var(--muted); }
+.act-ico.danger { background: var(--danger-soft); color: var(--danger); }
+.act-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.act-title { font-size: 16px; font-weight: 500; line-height: 1.25; color: var(--text); }
+.act-title.danger { color: var(--danger); }
+.act-sub { font-size: 13px; font-weight: 400; line-height: 1.3; color: var(--muted); }
+.note-sheet { margin-top: 20px; }
 .presets { display: flex; flex-wrap: wrap; gap: 8px; }
 form.priority { display: grid; gap: 4px; }
 form.priority > span { margin: 0 4px; }

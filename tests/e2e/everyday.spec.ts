@@ -269,3 +269,36 @@ test("ticking an urgent task that has open parts asks about them on its page", a
   await expect(page.locator("[data-done]")).toContainText("Its 1 open part");
   expect((await alexApi.get(`/api/tasks/${task.id}`)).task.state).toBe("open");
 });
+
+test("task actions are grouped by intent and snooze, shelve and reopen cleanly", async ({
+  page,
+  signIn,
+  alexApi,
+}) => {
+  const { task } = await alexApi.post("/api/tasks", { title: "Book swimming lessons" });
+  await signIn(page, "alex");
+  await page.goto(`/tasks/${task.id}`);
+
+  await expect(page.getByRole("region", { name: "Progress" })).toBeVisible();
+  const forYou = page.getByRole("region", { name: "For you" });
+  await expect(forYou).toContainText("Only affects your Now");
+  const closeGroup = page.getByRole("region", { name: "Close without doing" });
+  await expect(closeGroup).toBeVisible();
+
+  await forYou.locator("summary", { hasText: "Snooze" }).click();
+  await forYou.getByRole("button", { name: "Tomorrow" }).click();
+  await expect(page.locator("[data-snoozed]")).toBeVisible();
+  await expect(forYou.locator("summary", { hasText: "Snooze" })).toContainText("Snoozed until");
+
+  await forYou.locator("summary", { hasText: "Snooze" }).click();
+  await forYou.getByRole("button", { name: "Unsnooze" }).click();
+  await expect(page.locator("[data-snoozed]")).toHaveCount(0);
+
+  await closeGroup.locator("summary", { hasText: "Shelve" }).click();
+  await closeGroup.getByRole("button", { name: "Shelve it" }).click();
+  await expect(page.getByRole("button", { name: "Reopen" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Close without doing" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Reopen" }).click();
+  await expect(page.locator("[data-done]").getByRole("button", { name: "Done" })).toBeVisible();
+});
