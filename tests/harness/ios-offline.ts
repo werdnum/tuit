@@ -1,6 +1,7 @@
 /** Real REST/Postgres fixture with controllable disconnection and lost write responses. */
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { assertNoObjCCallbackIsolationTraps } from "./ios-objc-callback-audit.ts";
 import { startPostgres } from "./postgres.ts";
 import { TestServer } from "./server.ts";
 
@@ -70,6 +71,7 @@ try {
   throw error;
 }
 console.log("Offline test fixture ready on localhost:18089 (credentials stay in memory).");
+const derivedData = process.env.TUIT_IOS_DERIVED_DATA ?? "/tmp/tuit-offline-derived";
 const child = spawn(
   "xcodebuild",
   [
@@ -80,7 +82,7 @@ const child = spawn(
     "-destination",
     process.env.TUIT_IOS_DESTINATION ?? "platform=iOS Simulator,name=iPhone 17 Pro",
     "-derivedDataPath",
-    process.env.TUIT_IOS_DERIVED_DATA ?? "/tmp/tuit-offline-derived",
+    derivedData,
     "-parallel-testing-enabled",
     "NO",
     "test",
@@ -96,6 +98,9 @@ try {
   process.exitCode = code;
   if (code === 0 && (configReads < 4 || droppedWrites < 1)) {
     throw new Error("Offline integration/UI coverage did not run against the real fixture");
+  }
+  if (code === 0) {
+    assertNoObjCCallbackIsolationTraps(derivedData);
   }
 } finally {
   await new Promise<void>((resolve) => proxy.close(() => resolve()));

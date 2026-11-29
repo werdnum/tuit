@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 
 /// The identity provider the app signs in with (Keycloak), from Info.plist (Project.swift).
-struct IdentityProvider: Codable {
+nonisolated struct IdentityProvider: Codable, Sendable {
     static let issuer = Bundle.main.object(forInfoDictionaryKey: "TuitIssuer") as? String ?? ""
     static let clientId = Bundle.main.object(forInfoDictionaryKey: "TuitClientId") as? String ?? ""
 

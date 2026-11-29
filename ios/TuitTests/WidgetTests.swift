@@ -253,4 +253,71 @@ struct WidgetTests {
         #expect(narrowed.deepLinkURL.absoluteString == "tuit://now?area=home")
         #expect(narrowed.captureURL.absoluteString == "tuit://capture?area=home")
     }
+
+    private nonisolated static func onMainThread() -> Bool {
+        Thread.isMainThread
+    }
+
+    @Test func backgroundRefreshRunsFromBackgroundQueueWithoutMainActorTrap() async {
+        nonisolated final class State: @unchecked Sendable {
+            var scheduledOffMain = false
+            var expirationInstalledSynchronously = false
+            var ranWorkOnMain = false
+        }
+        let state = State()
+        let bgQueue = DispatchQueue(label: "dev.andrewgarrett.tuit.test.bg-refresh")
+
+        let success = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            bgQueue.async {
+                WatchSync.runBackgroundRefresh(
+                    installExpirationHandler: { _ in
+                        state.expirationInstalledSynchronously = !Self.onMainThread()
+                    },
+                    complete: { ok in
+                        continuation.resume(returning: ok)
+                    },
+                    scheduleNext: {
+                        state.scheduledOffMain = !Self.onMainThread()
+                    },
+                    work: {
+                        MainActor.assertIsolated()
+                        state.ranWorkOnMain = Self.onMainThread()
+                    }
+                )
+            }
+        }
+
+        #expect(success)
+        #expect(state.scheduledOffMain)
+        #expect(state.expirationInstalledSynchronously)
+        #expect(state.ranWorkOnMain)
+    }
+
+    @Test func backgroundRefreshExpirationFromBackgroundQueueCancelsWork() async {
+        nonisolated final class Box: @unchecked Sendable {
+            var expire: (@Sendable () -> Void)?
+        }
+        let box = Box()
+        let bgQueue = DispatchQueue(label: "dev.andrewgarrett.tuit.test.bg-expire")
+
+        let success = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            bgQueue.async {
+                WatchSync.runBackgroundRefresh(
+                    installExpirationHandler: { handler in
+                        box.expire = handler
+                    },
+                    complete: { ok in
+                        continuation.resume(returning: ok)
+                    },
+                    scheduleNext: {},
+                    work: {
+                        bgQueue.async { box.expire?() }
+                        try? await Task.sleep(for: .seconds(10))
+                    }
+                )
+            }
+        }
+
+        #expect(!success)
+    }
 }

@@ -46,6 +46,39 @@ final class WatchSessionManager: NSObject {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
+    private nonisolated enum PhoneReply: Sendable {
+        case snapshot(WidgetNowSnapshot)
+        case error(String)
+        case empty
+    }
+
+    /// Sends a WatchConnectivity message from a `nonisolated` context so `replyHandler` and
+    /// `errorHandler` (which WatchConnectivity invokes on a background queue) never inherit
+    /// `@MainActor` isolation and trigger a dynamic main-queue assertion.
+    private nonisolated static func sendCommand(
+        _ command: String,
+        taskID: String? = nil,
+        expectedRevision: Int? = nil
+    ) async -> PhoneReply {
+        var message: [String: Any] = [WatchWire.commandKey: command]
+        if let taskID { message[WatchWire.taskIDKey] = taskID }
+        if let expectedRevision { message[WatchWire.revisionKey] = expectedRevision }
+
+        return await withCheckedContinuation { continuation in
+            WCSession.default.sendMessage(message) { @Sendable reply in
+                if let incoming = WatchWire.decode(reply) {
+                    continuation.resume(returning: .snapshot(incoming))
+                } else if let err = reply[WatchWire.errorKey] as? String {
+                    continuation.resume(returning: .error(err))
+                } else {
+                    continuation.resume(returning: .empty)
+                }
+            } errorHandler: { @Sendable err in
+                continuation.resume(returning: .error(err.localizedDescription))
+            }
+        }
+    }
+
     func refreshFromPhone() async {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
@@ -54,25 +87,13 @@ final class WatchSessionManager: NSObject {
         error = nil
         defer { isRefreshing = false }
 
-        await withCheckedContinuation { continuation in
-            session.sendMessage([WatchWire.commandKey: WatchWire.commandRefresh]) { reply in
-                let incoming = WatchWire.decode(reply)
-                let err = reply[WatchWire.errorKey] as? String
-                Task { @MainActor in
-                    if let incoming {
-                        self.apply(incoming)
-                    } else if let err {
-                        self.error = err
-                    }
-                    continuation.resume()
-                }
-            } errorHandler: { err in
-                let message = err.localizedDescription
-                Task { @MainActor in
-                    self.error = message
-                    continuation.resume()
-                }
-            }
+        switch await Self.sendCommand(WatchWire.commandRefresh) {
+        case .snapshot(let incoming):
+            apply(incoming)
+        case .error(let message):
+            error = message
+        case .empty:
+            break
         }
     }
 
@@ -87,31 +108,16 @@ final class WatchSessionManager: NSObject {
         error = nil
         defer { isRefreshing = false }
 
-        return await withCheckedContinuation { continuation in
-            let message: [String: Any] = [
-                WatchWire.commandKey: WatchWire.commandComplete,
-                WatchWire.taskIDKey: id,
-                WatchWire.revisionKey: expectedRevision,
-            ]
-            session.sendMessage(message) { reply in
-                let incoming = WatchWire.decode(reply)
-                let err = reply[WatchWire.errorKey] as? String
-                Task { @MainActor in
-                    if let incoming {
-                        self.apply(incoming)
-                        continuation.resume(returning: true)
-                    } else {
-                        self.error = err ?? "Couldn't complete task."
-                        continuation.resume(returning: false)
-                    }
-                }
-            } errorHandler: { err in
-                let message = err.localizedDescription
-                Task { @MainActor in
-                    self.error = message
-                    continuation.resume(returning: false)
-                }
-            }
+        switch await Self.sendCommand(WatchWire.commandComplete, taskID: id, expectedRevision: expectedRevision) {
+        case .snapshot(let incoming):
+            apply(incoming)
+            return true
+        case .error(let message):
+            error = message
+            return false
+        case .empty:
+            error = "Couldn't complete task."
+            return false
         }
     }
 }

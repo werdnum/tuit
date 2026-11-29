@@ -7,7 +7,7 @@ import WidgetKit
 /// WatchConnectivity, and handles refresh/complete messages initiated on the Watch.
 final class WatchSync: NSObject {
     static let shared = WatchSync()
-    static let backgroundRefreshID = "dev.andrewgarrett.tuit.refresh"
+    nonisolated static let backgroundRefreshID = "dev.andrewgarrett.tuit.refresh"
 
     /// Optional hooks wired by the active SwiftUI `Session` so watch-triggered actions also
     /// update the in-memory iOS UI immediately.
@@ -113,29 +113,57 @@ final class WatchSync: NSObject {
     static func registerBackgroundRefresh() {
         guard !backgroundRegistered else { return }
         backgroundRegistered = true
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: backgroundRefreshID, using: nil) { task in
-            guard let refresh = task as? BGAppRefreshTask else {
-                task.setTaskCompleted(success: false)
-                return
-            }
-            Task { @MainActor in
-                scheduleBackgroundRefresh()
-                let worker = Task { @MainActor in
-                    _ = await WatchSync.shared.refreshAndPublish()
-                }
-                refresh.expirationHandler = {
-                    worker.cancel()
-                }
-                await worker.value
-                refresh.setTaskCompleted(success: !worker.isCancelled)
-            }
+        // BGTaskScheduler runs launchHandler on a background queue (using: nil). Marking it
+        // @Sendable stops Swift 6's default MainActor isolation from inserting a runtime main-queue
+        // assertion that traps on every background wake.
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: backgroundRefreshID, using: nil) { @Sendable task in
+            Self.handleBackgroundTask(task)
         }
     }
 
-    static func scheduleBackgroundRefresh() {
+    nonisolated static func scheduleBackgroundRefresh() {
         let request = BGAppRefreshTaskRequest(identifier: backgroundRefreshID)
         request.earliestBeginDate = Date.now.addingTimeInterval(15 * 60)
         try? BGTaskScheduler.shared.submit(request)
+    }
+
+    private nonisolated static func handleBackgroundTask(_ task: BGTask) {
+        guard let refresh = task as? BGAppRefreshTask else {
+            task.setTaskCompleted(success: false)
+            return
+        }
+        nonisolated(unsafe) let refreshTask = refresh
+        runBackgroundRefresh(
+            installExpirationHandler: { handler in
+                refreshTask.expirationHandler = { @Sendable in
+                    handler()
+                }
+            },
+            complete: { success in
+                refreshTask.setTaskCompleted(success: success)
+            }
+        )
+    }
+
+    /// Drives a single background refresh cycle from any queue: reschedules the next wake,
+    /// installs the expiration handler synchronously before awaiting work, and marks completion.
+    nonisolated static func runBackgroundRefresh(
+        installExpirationHandler: (@escaping @Sendable () -> Void) -> Void,
+        complete: @escaping @Sendable (Bool) -> Void,
+        scheduleNext: @Sendable () -> Void = { scheduleBackgroundRefresh() },
+        work: @escaping @MainActor () async -> Void = { _ = await WatchSync.shared.refreshAndPublish() }
+    ) {
+        scheduleNext()
+        let worker = Task { @MainActor in
+            await work()
+        }
+        installExpirationHandler {
+            worker.cancel()
+        }
+        Task {
+            await worker.value
+            complete(!worker.isCancelled)
+        }
     }
 }
 
