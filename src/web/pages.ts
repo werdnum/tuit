@@ -378,6 +378,57 @@ export function nowPage(ctx: Ctx, v: NowView, limit?: number): Html {
 
 // ---------------------------------------------------------------- Task detail
 
+const ACTION_ICONS = {
+  check: raw(
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.8-5.5"/></svg>`,
+  ),
+  reopen: raw(
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`,
+  ),
+  history: raw(
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>`,
+  ),
+  skip: raw(
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 5 14 12 5 19 5 5"/><line x1="19" y1="5" x2="19" y2="19"/></svg>`,
+  ),
+  handoff: raw(
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12h7"/><path d="M12.5 8.5L16 12l-3.5 3.5"/></svg>`,
+  ),
+  waiting: raw(
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12"/><path d="M6 21h12"/><path d="M7 3v4a5 5 0 0 0 5 5 5 5 0 0 0 5-5V3"/><path d="M7 21v-4a5 5 0 0 1 5-5 5 5 0 0 1 5 5v4"/></svg>`,
+  ),
+  snooze: raw(
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>`,
+  ),
+  shelve: raw(
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="4.5" rx="1"/><path d="M5 8.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19V8.5"/><path d="M10 13h4"/></svg>`,
+  ),
+  cancel: raw(
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>`,
+  ),
+};
+
+type ActionTone = "accent" | "blue" | "warm" | "indigo" | "muted" | "danger";
+
+function actionRow(opts: {
+  title: string;
+  sub: string | Html;
+  icon: Html;
+  tone: ActionTone;
+  body: Html;
+}): Html {
+  return html`<details class="action-row" name="verb">
+    <summary>
+      <span class="act-ico ${opts.tone}">${opts.icon}</span>
+      <span class="act-text">
+        <span class="act-title${opts.tone === "danger" ? " danger" : ""}">${opts.title}</span>
+        <span class="act-sub">${opts.sub}</span>
+      </span>
+    </summary>
+    <div class="body">${opts.body}</div>
+  </details>`;
+}
+
 function snoozePresets(now: Date): { label: string; at: string }[] {
   const l = local(now);
   const at = (d: DateTime) => d.set({ second: 0, millisecond: 0 }).toUTC().toISO() as string;
@@ -485,24 +536,45 @@ export function detailPage(
         <form class="inline" method="post" action="${self}/snooze">${back(self)}<button class="quiet" name="until" value="">Unsnooze</button></form></div>`
     : "";
 
-  const doneEarlier = (label: string) => html`<details class="sheet" name="verb">
-      <summary>${label}</summary>
-      <div class="body">
-        <form method="post" action="${self}/done">
-          ${back(self)}${partsChoice("done")}
-          <div class="presets">
-            <button name="at" value="yesterday" formnovalidate>Yesterday</button>
-            <button name="at" value="2 days ago" formnovalidate>2 days ago</button>
-          </div>
-          <label class="field"><span>Or pick a date</span><input type="date" name="date" max="${local(now).toISODate()}" required></label>
-          <button class="wide">Record it</button>
-        </form>
-      </div>
-    </details>`;
+  const doneEarlier = (label: string) =>
+    actionRow({
+      title: label,
+      sub: "Log a past completion date",
+      icon: ACTION_ICONS.history,
+      tone: "accent",
+      body: html`<form method="post" action="${self}/done">
+        ${back(self)}${partsChoice("done")}
+        <div class="presets">
+          <button name="at" value="yesterday" formnovalidate>Yesterday</button>
+          <button name="at" value="2 days ago" formnovalidate>2 days ago</button>
+        </div>
+        <label class="field"><span>Or pick a date</span><input type="date" name="date" max="${local(now).toISODate()}" required></label>
+        <button class="wide">Record it</button>
+      </form>`,
+    });
 
   const primary = closed
-    ? html`<form method="post" action="${self}/reopen" class="actions">${back(self)}${rev}<button class="primary wide">Reopen</button></form>`
-    : html`<form method="post" action="${self}/done" class="actions" data-done>${back(self)}${partsChoice("done")}<button class="primary wide">${routine ? "Did it" : "Done"}</button></form>`;
+    ? html`<form method="post" action="${self}/reopen" class="actions">${back(self)}${rev}<button class="primary wide">${ACTION_ICONS.reopen}Reopen</button></form>`
+    : html`<div class="finish-block" data-actions-finish>
+        <form method="post" action="${self}/done" class="actions" data-done>${back(self)}${partsChoice("done")}<button class="primary wide">${ACTION_ICONS.check}${routine ? "Did it" : "Done"}</button></form>
+        <div class="action-group compact">
+          ${doneEarlier(routine ? "Did it earlier…" : "Done earlier…")}
+          ${
+            routine
+              ? html`<form method="post" action="${self}/skip" class="action-row">
+                  ${back(self)}
+                  <button class="action-btn">
+                    <span class="act-ico accent">${ACTION_ICONS.skip}</span>
+                    <span class="act-text">
+                      <span class="act-title">Skip this time</span>
+                      <span class="act-sub">Rest until the next cycle</span>
+                    </span>
+                  </button>
+                </form>`
+              : ""
+          }
+        </div>
+      </div>`;
 
   const handoffOptions = [
     ...users.map((u) => ({
@@ -516,44 +588,16 @@ export function detailPage(
 
   const verbs = closed
     ? ""
-    : html`<div class="verbs">
-        ${priorityForm(self, self, s.priority)}
-        ${doneEarlier(routine ? "Did it earlier…" : "Done earlier…")}
-        ${
-          routine
-            ? html`<form method="post" action="${self}/skip">${back(self)}<button>Skip this time</button></form>`
-            : ""
-        }
-        <details class="sheet" name="verb">
-          <summary>Waiting for…</summary>
-          <div class="body">
-            <form method="post" action="${self}/waiting">
-              ${back(self)}${rev}
-              <label class="field"><span>What or who</span><input type="text" name="for" required placeholder="e.g. quote from the plumber"></label>
-              <label class="field"><span>Follow up (optional)</span><input type="text" name="follow_up" placeholder="e.g. fri, +3d, 2026-10-10"></label>
-              <button class="wide">Mark waiting</button>
-            </form>
-            ${waitOnTaskForm(self, back(self), rev, d.waitable)}
-          </div>
-        </details>
-        <details class="sheet" name="verb">
-          <summary>Snooze</summary>
-          <div class="body">
-            <form method="post" action="${self}/snooze" class="presets">
-              ${back(self)}
-              ${snoozePresets(now).map((p) => html`<button name="until" value="${p.at}">${p.label}</button>`)}
-            </form>
-            <form method="post" action="${self}/snooze">
-              ${back(self)}
-              <label class="field"><span>Or until…</span><input type="text" name="until" required placeholder="e.g. thu, tomorrow 9am, +3d"></label>
-              <button class="wide">Snooze</button>
-            </form>
-          </div>
-        </details>
-        <details class="sheet" name="verb">
-          <summary>Hand off</summary>
-          <div class="body">
-            <form method="post" action="${self}/handoff">
+    : html`
+      <section class="action-section" aria-label="Progress">
+        <h2 class="action-heading">Progress</h2>
+        <div class="action-group">
+          ${actionRow({
+            title: "Hand off",
+            sub: "Pass the next step to someone else",
+            icon: ACTION_ICONS.handoff,
+            tone: "blue",
+            body: html`<form method="post" action="${self}/handoff">
               ${back(self)}${rev}
               <label class="field"><span>To</span><select name="to">${handoffOptions.map(
                 (o) => html`<option value="${o.value}">${o.label}</option>`,
@@ -562,35 +606,87 @@ export function detailPage(
               <label class="field"><span>Next action</span><input type="text" name="next_action" value="${t.next_action}" placeholder="What should they do next?"></label>
               <label class="field"><span>Note</span><textarea name="note" placeholder="Context for them (optional)"></textarea></label>
               <button class="wide">Hand off</button>
+            </form>`,
+          })}
+          ${actionRow({
+            title: "Waiting for…",
+            sub:
+              t.state === "waiting"
+                ? "Change what this is waiting on"
+                : "Blocked on a reply or another task",
+            icon: ACTION_ICONS.waiting,
+            tone: "warm",
+            body: html`<form method="post" action="${self}/waiting">
+              ${back(self)}${rev}
+              <label class="field"><span>What or who</span><input type="text" name="for" required placeholder="e.g. quote from the plumber"></label>
+              <label class="field"><span>Follow up (optional)</span><input type="text" name="follow_up" placeholder="e.g. fri, +3d, 2026-10-10"></label>
+              <button class="wide">Mark waiting</button>
             </form>
+            ${waitOnTaskForm(self, back(self), rev, d.waitable)}`,
+          })}
+        </div>
+      </section>
+      <section class="action-section" aria-label="For you">
+        <div class="action-head-row">
+          <h2 class="action-heading">For you</h2>
+          <span class="action-note">Doesn't change it for others</span>
+        </div>
+        <div class="action-group">
+          <div class="action-pad">
+            ${priorityForm(self, self, s.priority)}
           </div>
-        </details>
-        <details class="sheet" name="verb">
-          <summary>No longer relevant</summary>
-          <div class="body">
-            <form method="post" action="${self}/close">
-              ${back(self)}${rev}<input type="hidden" name="state" value="expired">
-              <label class="field"><span>Why (optional)</span><input type="text" name="reason" placeholder="e.g. the event was cancelled"></label>
-              ${partsChoice("expire")}
-              <button class="wide danger">Mark no longer relevant</button>
+          ${actionRow({
+            title: "Snooze",
+            sub: s.snoozed_until
+              ? html`Snoozed until ${momentHtml({ at: s.snoozed_until }, now)}`
+              : "Hide from your Now for a while",
+            icon: ACTION_ICONS.snooze,
+            tone: "indigo",
+            body: html`<form method="post" action="${self}/snooze" class="presets">
+              ${back(self)}
+              ${snoozePresets(now).map((p) => html`<button name="until" value="${p.at}">${p.label}</button>`)}
+              ${s.snoozed_until ? html`<button class="quiet" name="until" value="">Unsnooze</button>` : ""}
             </form>
-          </div>
-        </details>
-        <details class="sheet" name="verb">
-          <summary>Shelve</summary>
-          <div class="body">
-            <p class="small muted">Out of rotation, still searchable. Not saying it doesn't matter.</p>
+            <form method="post" action="${self}/snooze">
+              ${back(self)}
+              <label class="field"><span>Or until…</span><input type="text" name="until" required placeholder="e.g. thu, tomorrow 9am, +3d"></label>
+              <button class="wide">Snooze</button>
+            </form>`,
+          })}
+        </div>
+      </section>
+      <section class="action-section" aria-label="Close without doing">
+        <h2 class="action-heading">Close without doing</h2>
+        <div class="action-group">
+          ${actionRow({
+            title: "Shelve",
+            sub: "Pause for now — stays searchable",
+            icon: ACTION_ICONS.shelve,
+            tone: "muted",
+            body: html`<p class="small muted">Out of rotation, still searchable. Not saying it doesn't matter.</p>
             <form method="post" action="${self}/close">
               ${back(self)}${rev}<input type="hidden" name="state" value="shelved">
               <label class="field"><span>Note (optional)</span><input type="text" name="reason"></label>
               ${partsChoice("expire")}
               <button class="wide">Shelve it</button>
-            </form>
-          </div>
-        </details>
-      </div>`;
+            </form>`,
+          })}
+          ${actionRow({
+            title: "No longer relevant",
+            sub: "Close without finishing",
+            icon: ACTION_ICONS.cancel,
+            tone: "danger",
+            body: html`<form method="post" action="${self}/close">
+              ${back(self)}${rev}<input type="hidden" name="state" value="expired">
+              <label class="field"><span>Why (optional)</span><input type="text" name="reason" placeholder="e.g. the event was cancelled"></label>
+              ${partsChoice("expire")}
+              <button class="wide danger">Mark no longer relevant</button>
+            </form>`,
+          })}
+        </div>
+      </section>`;
 
-  const note = html`<details class="sheet" ${closed ? "" : raw("open")}>
+  const note = html`<details class="sheet note-sheet" ${closed ? "" : raw("open")}>
       <summary>Add note</summary>
       <div class="body">
         <form method="post" action="${self}/note">

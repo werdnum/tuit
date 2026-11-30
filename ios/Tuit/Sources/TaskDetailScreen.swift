@@ -33,8 +33,16 @@ struct TaskDetailScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top) { OfflineBanner() }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                if let task = view?.task { TaskShareButton(task: task) }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if let task = view?.task {
+                    if !task.isClosed {
+                        Button { sheet = .edit } label: {
+                            Label("Edit", systemImage: "pencil")
+                        }
+                        .accessibilityIdentifier("task-edit-button")
+                    }
+                    TaskShareButton(task: task)
+                }
             }
         }
         .errorBanner($error)
@@ -143,6 +151,8 @@ struct TaskDetailScreen: View {
 
             dates(t)
 
+            actions(v)
+
             if !t.attachments.isEmpty || !t.isClosed {
                 Section("Files") {
                     ForEach(t.attachments) { a in
@@ -162,8 +172,6 @@ struct TaskDetailScreen: View {
                     }
                 }
             }
-
-            actions(v)
 
             if let activity = v.activity, !activity.isEmpty {
                 Section("History") {
@@ -220,50 +228,153 @@ struct TaskDetailScreen: View {
     @ViewBuilder
     private func actions(_ v: TaskView) -> some View {
         let t = v.task
+        let offline = session.offlineStore?.offline == true
         if t.isClosed {
             Section {
-                Button { Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/reopen", RevisionBody(expectedRevision: t.revision)) } } } label: {
-                    Label("Reopen", systemImage: "arrow.uturn.backward")
+                Button {
+                    Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/reopen", RevisionBody(expectedRevision: t.revision)) } }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.uturn.backward")
+                        Text("Reopen")
+                    }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("task-reopen-button")
             }
         } else {
             Section {
                 Button {
                     if t.openPartCount > 0 { confirmDone = true } else { complete(parts: nil) }
                 } label: {
-                    Label(t.recurrence == nil ? "Done" : "Did it", systemImage: "checkmark.circle")
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text(t.recurrence == nil ? "Done" : "Did it")
+                    }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
                 }
-                Button { sheet = .complete } label: { Label("Done earlier…", systemImage: "clock.arrow.circlepath") }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("task-done-button")
+            }
+
+            Section {
+                Button { sheet = .complete } label: {
+                    ActionRowLabel(
+                        title: t.recurrence == nil ? "Done earlier…" : "Did it earlier…",
+                        subtitle: "Log a past completion date",
+                        systemImage: "clock.arrow.circlepath",
+                        tint: .accentColor
+                    )
+                }
                 if t.recurrence != nil {
-                    Button { Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/skip", RevisionBody(expectedRevision: t.revision)) } } } label: {
-                        Label("Skip this time", systemImage: "forward")
+                    Button {
+                        Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/skip", RevisionBody(expectedRevision: t.revision)) } }
+                    } label: {
+                        ActionRowLabel(
+                            title: "Skip this time",
+                            subtitle: "Rest until the next cycle",
+                            systemImage: "forward",
+                            tint: .accentColor
+                        )
                     }
                 }
-                Button { sheet = .note } label: { Label("Add a note", systemImage: "square.and.pencil") }
-                Button { sheet = .handOff } label: { Label("Hand off…", systemImage: "arrow.right.circle") }
+            }
+            .listSectionSpacing(.compact)
+
+            Section("Progress") {
+                Button { sheet = .note } label: {
+                    ActionRowLabel(
+                        title: "Add a note",
+                        subtitle: "Record progress or context",
+                        systemImage: "square.and.pencil",
+                        tint: .accentColor
+                    )
+                }
+                Button { sheet = .handOff } label: {
+                    ActionRowLabel(
+                        title: "Hand off…",
+                        subtitle: "Pass the next step to someone else",
+                        systemImage: "arrow.right.circle",
+                        tint: .blue
+                    )
+                }
                 if t.state == "waiting" {
-                    Button { Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/checkpoint", CheckpointBody(note: "No longer waiting", state: "open", expectedRevision: t.revision)) } } } label: {
-                        Label("Stop waiting", systemImage: "hourglass.bottomhalf.filled")
+                    Button {
+                        Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/checkpoint", CheckpointBody(note: "No longer waiting", state: "open", expectedRevision: t.revision)) } }
+                    } label: {
+                        ActionRowLabel(
+                            title: "Stop waiting",
+                            subtitle: "Move back to open",
+                            systemImage: "hourglass.bottomhalf.filled",
+                            tint: .orange
+                        )
                     }
                 } else {
-                    Button { sheet = .waiting } label: { Label("Waiting for…", systemImage: "hourglass") }
+                    Button { sheet = .waiting } label: {
+                        ActionRowLabel(
+                            title: "Waiting for…",
+                            subtitle: "Pause until a reply or date",
+                            systemImage: "hourglass",
+                            tint: .orange
+                        )
+                    }
                 }
-                snoozeMenu(v)
-                Button { Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/pin", PinBody(pinned: !v.status.pinned)) } } } label: {
-                    Label(v.status.pinned ? "Unpin" : "Pin to the top", systemImage: v.status.pinned ? "pin.slash" : "pin")
-                }
-                .disabled(session.offlineStore?.offline == true)
-                Button { sheet = .edit } label: { Label("Edit", systemImage: "pencil") }
             }
+
             Section {
-                Button { confirmClose = "expired" } label: { Label("No longer relevant", systemImage: "xmark.circle") }
-                Button { confirmClose = "shelved" } label: { Label("Shelve", systemImage: "archivebox") }
+                snoozeMenu(v, offline: offline)
+                Button {
+                    Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/pin", PinBody(pinned: !v.status.pinned)) } }
+                } label: {
+                    ActionRowLabel(
+                        title: v.status.pinned ? "Unpin" : "Pin to the top",
+                        subtitle: v.status.pinned ? "Return to normal order" : "Keep at the top of your Now",
+                        systemImage: v.status.pinned ? "pin.slash" : "pin",
+                        tint: .orange
+                    )
+                    .opacity(offline ? 0.45 : 1)
+                }
+                .disabled(offline)
+            } header: {
+                Text("For you")
+            } footer: {
+                Text("Personal to you — doesn't change the task for others.")
             }
-            .tint(.secondary)
+
+            Section("Close without doing") {
+                Button { confirmClose = "shelved" } label: {
+                    ActionRowLabel(
+                        title: "Shelve",
+                        subtitle: "Pause for now — stays searchable",
+                        systemImage: "archivebox",
+                        tint: Color(uiColor: .secondaryLabel)
+                    )
+                }
+                Button { confirmClose = "expired" } label: {
+                    ActionRowLabel(
+                        title: "No longer relevant",
+                        subtitle: "Close without finishing",
+                        systemImage: "xmark.circle",
+                        tint: .red,
+                        titleColor: .red
+                    )
+                }
+            }
         }
     }
 
-    private func snoozeMenu(_ v: TaskView) -> some View {
+    private func snoozeMenu(_ v: TaskView, offline: Bool) -> some View {
         Menu {
             ForEach([("Tomorrow", "tomorrow"), ("This weekend", "sat"), ("Next week", "mon"), ("In a month", Fmt.day(.now.addingTimeInterval(30 * 86400)))], id: \.1) { label, when in
                 Button(label) { Task { await snooze(when) } }
@@ -272,9 +383,16 @@ struct TaskDetailScreen: View {
                 Button("Unsnooze") { Task { await snooze(nil) } }
             }
         } label: {
-            Label("Snooze", systemImage: "moon.zzz")
+            ActionRowLabel(
+                title: "Snooze",
+                subtitle: v.status.snoozedUntil.map { "Snoozed until \(Fmt.when($0))" } ?? "Hide from your Now for a while",
+                systemImage: "moon.zzz",
+                tint: .indigo,
+                showMenuIndicator: true
+            )
+            .opacity(offline ? 0.45 : 1)
         }
-        .disabled(session.offlineStore?.offline == true)
+        .disabled(offline)
     }
 
     @ViewBuilder
@@ -367,6 +485,41 @@ struct ActivityRow: View {
         case "edit": "edited"
         default: entry.kind.replacingOccurrences(of: "_", with: " ")
         }
+    }
+}
+
+private struct ActionRowLabel: View {
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    let tint: Color
+    var titleColor: Color = Color(uiColor: .label)
+    var showMenuIndicator: Bool = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+                .frame(width: 30, height: 30)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(titleColor)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+            }
+            Spacer(minLength: 0)
+            if showMenuIndicator {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
     }
 }
 
