@@ -20,6 +20,8 @@ import {
   type ActivityEntry,
   type Actor,
   type ActorInput,
+  AnswerQuestionInput,
+  AskQuestionInput,
   AttachInput,
   type Attachment,
   activityFromRow,
@@ -35,6 +37,7 @@ import {
   MAX_EXTERNAL_KEYS,
   MergeInput,
   normalizeArea,
+  normalizeQuestionOptions,
   type OffsetRule,
   type Principal,
   type Priority,
@@ -143,6 +146,7 @@ const TASK_COLUMNS = [
   "prefers",
   "recurrence",
   "attachments",
+  "question",
   "last_done_at",
   "last_skip_at",
   "claim_id",
@@ -198,6 +202,7 @@ function taskColumns(t: Task): unknown[] {
     t.prefers,
     t.recurrence ? JSON.stringify(t.recurrence) : null,
     JSON.stringify(t.attachments),
+    t.question ? JSON.stringify(t.question) : null,
     t.last_done_at,
     t.last_skip_at,
     t.claim?.id ?? null,
@@ -556,6 +561,7 @@ export class TaskService {
               : `${parent.title} was closed`;
         part.closed_at = now.toISOString();
         part.waiting = null;
+        part.question = null;
         part.claim = null;
       }
       this.bump(part, now);
@@ -790,6 +796,7 @@ export class TaskService {
         prefers: input.prefers ?? [],
         recurrence: input.recurrence ?? null,
         attachments: [],
+        question: null,
         last_done_at: null,
         last_skip_at: null,
         claim: input.claim ? this.newClaim(p, now, input.claim) : null,
@@ -842,7 +849,16 @@ export class TaskService {
       if (input.visibility !== undefined && input.visibility !== t.visibility) {
         if (t.owner !== p.userId) throw new ForbiddenError("Only the owner can change visibility");
         t.visibility = input.visibility;
-        if (t.visibility === "private") this.checkHandoffAllowed(t, t.next_actor);
+        if (t.visibility === "private") {
+          this.checkHandoffAllowed(t, t.next_actor);
+          if (
+            t.question &&
+            ((t.question.return_to.kind === "user" && t.question.return_to.user !== t.owner) ||
+              t.question.return_to.kind === "anyone")
+          ) {
+            t.question = null;
+          }
+        }
       }
       if (input.title !== undefined) t.title = input.title.trim();
       if (input.brief !== undefined) t.brief = input.brief;
@@ -856,6 +872,7 @@ export class TaskService {
       if (input.requires !== undefined) t.requires = input.requires;
       if (input.prefers !== undefined) t.prefers = input.prefers;
       if (input.recurrence !== undefined) t.recurrence = input.recurrence;
+      if (input.question === null) t.question = null;
       if (input.deadline !== undefined) t.deadline = toMoment(input.deadline, now);
       if (input.expires !== undefined) t.expires = toMoment(input.expires, now);
       if (input.available_from !== undefined) {
@@ -881,6 +898,7 @@ export class TaskService {
         await this.notePartAdded(c, p, await this.visibleTask(c, p, t.parent_id), t, now);
       }
       const handedOff = actor ? await this.applyActorChange(c, t, actor, now) : false;
+      if (handedOff) t.question = null;
 
       const changed: Record<string, { from: unknown; to: unknown }> = {};
       for (const k of Object.keys(t) as (keyof Task)[]) {
@@ -995,6 +1013,7 @@ export class TaskService {
         t.closed_at = null;
         t.close_reason = "";
       }
+      if (handedOff || targetState === "waiting") t.question = null;
       if (input.release_claim || (t.claim && targetState === "waiting")) t.claim = null;
 
       if (input.resurface_in_days) {
@@ -1036,6 +1055,139 @@ export class TaskService {
     });
   }
 
+  /**
+   * Hand a task over with a bounded single question. Answering records a decision and hands the
+   * task back to `return_to` (which defaults to whoever asked).
+   */
+  async askQuestion(p: Principal, id: string, raw: unknown): Promise<Task> {
+    const input = AskQuestionInput.parse(raw);
+    const userId = this.requireWriter(p);
+    const prompt = input.prompt.trim();
+    if (!prompt) throw new ValidationError("Question prompt can't be empty");
+    const options = normalizeQuestionOptions(input.options);
+    const to = await this.resolveActor(input.to, p);
+    const returnTo: Actor = input.return_to
+      ? await this.resolveActor(input.return_to, p)
+      : p.agent
+        ? { kind: "agent", agent: p.agent }
+        : { kind: "user", user: userId };
+    return this.mutate(p, input.idempotency_key, async (c, now) => {
+      const t = await this.lockTask(c, p, id, input.expected_revision, input.claim_id, now);
+      this.checkHandoffAllowed(t, to);
+      this.checkHandoffAllowed(t, returnTo);
+      const stateBefore = t.state;
+      const actorBefore = t.next_actor;
+      if (input.brief !== undefined) t.brief = input.brief;
+      t.next_action = input.next_action !== undefined ? input.next_action.trim() : prompt;
+      if (t.state !== "open") {
+        t.state = "open";
+        t.waiting = null;
+        t.closed_at = null;
+        t.close_reason = "";
+      }
+      t.question = {
+        prompt,
+        options,
+        return_to: returnTo,
+        asked_at: now.toISOString(),
+        asked_by: { user: p.userId, agent: p.agent },
+      };
+      await this.applyActorChange(c, t, to, now);
+      this.bump(t, now);
+      await writeTask(c, t);
+      const note = input.note?.trim() || prompt;
+      await addActivity(c, p, t.id, "note", note, now, {
+        data: {
+          handed_to: t.next_actor,
+          question_asked: {
+            prompt,
+            options: options.map((o) => o.label),
+            return_to: returnTo,
+          },
+          ...(t.state !== stateBefore ? { state: { from: stateBefore, to: t.state } } : {}),
+          ...(input.brief !== undefined ? { brief_updated: true } : {}),
+          next_action: t.next_action,
+        },
+      });
+      await addEvent(c, p, "checkpoint", { taskId: t.id }, now, { kind: "note" });
+      await addEvent(c, p, "handed_off", { taskId: t.id }, now, {
+        from: actorBefore,
+        to: t.next_actor,
+      });
+      if (t.state !== stateBefore) {
+        await addEvent(c, p, "state_changed", { taskId: t.id }, now, {
+          from: stateBefore,
+          to: t.state,
+          next_actor: t.next_actor,
+        });
+      }
+      return t;
+    });
+  }
+
+  /**
+   * Answer a task's pending question: records a decision in history, clears the question, and
+   * hands the task back to `question.return_to` in one atomic transaction.
+   */
+  async answerQuestion(p: Principal, id: string, raw: unknown): Promise<Task> {
+    const input = AnswerQuestionInput.parse(raw);
+    const rawAnswer = input.answer.trim();
+    if (!rawAnswer) throw new ValidationError("Choose an option or write an answer");
+    const note = input.note?.trim() ?? "";
+    return this.mutate(p, input.idempotency_key, async (c, now) => {
+      const t = await this.lockTask(c, p, id, input.expected_revision, input.claim_id, now);
+      if (CLOSED_STATES.includes(t.state)) {
+        throw new ValidationError(`This task is ${t.state}; reopen it first`);
+      }
+      if (!t.question) {
+        throw new ValidationError("This task has no pending question to answer");
+      }
+      const q = t.question;
+      this.checkHandoffAllowed(t, q.return_to);
+      const matched = q.options.find((o) => o.label.toLowerCase() === rawAnswer.toLowerCase());
+      const chosen = matched ? matched.label : rawAnswer;
+      const stateBefore = t.state;
+      const actorBefore = t.next_actor;
+      t.question = null;
+      if (t.state !== "open") {
+        t.state = "open";
+        t.waiting = null;
+      }
+      t.next_action =
+        chosen.length > 180 ? `Decided: ${chosen.slice(0, 179)}…` : `Decided: ${chosen}`;
+      await this.applyActorChange(c, t, q.return_to, now);
+      this.bump(t, now);
+      await writeTask(c, t);
+      const body = `Q: ${q.prompt}\nA: ${chosen}${note ? `\n\n${note}` : ""}`;
+      await addActivity(c, p, t.id, "decision", body, now, {
+        data: {
+          handed_to: t.next_actor,
+          question_answer: {
+            prompt: q.prompt,
+            answer: chosen,
+            ...(matched ? { option: matched.label } : { custom: true }),
+            ...(note ? { note } : {}),
+          },
+          ...(t.state !== stateBefore ? { state: { from: stateBefore, to: t.state } } : {}),
+          next_action: t.next_action,
+        },
+      });
+      await addEvent(c, p, "checkpoint", { taskId: t.id }, now, { kind: "decision" });
+      await addEvent(c, p, "handed_off", { taskId: t.id }, now, {
+        from: actorBefore,
+        to: t.next_actor,
+      });
+      if (t.state !== stateBefore) {
+        await addEvent(c, p, "state_changed", { taskId: t.id }, now, {
+          from: stateBefore,
+          to: t.state,
+          next_actor: t.next_actor,
+        });
+      }
+      return t;
+    });
+  }
+
   async complete(p: Principal, id: string, raw: unknown): Promise<Task> {
     const input = CompleteInput.parse(raw ?? {});
     return this.mutate(p, input.idempotency_key, async (c, now) => {
@@ -1064,6 +1216,7 @@ export class TaskService {
         t.closed_at = happened.toISOString();
         t.close_reason = "";
         t.waiting = null;
+        t.question = null;
       }
       t.claim = null;
       this.bump(t, now);
@@ -1180,6 +1333,7 @@ export class TaskService {
       t.close_reason = input.reason ?? "";
       t.closed_at = now.toISOString();
       t.waiting = null;
+      t.question = null;
       t.claim = null;
       this.bump(t, now);
       await writeTask(c, t);
@@ -1300,6 +1454,7 @@ export class TaskService {
       source.close_reason = closeReason;
       source.closed_at = now.toISOString();
       source.waiting = null;
+      source.question = null;
       source.claim = null;
 
       this.bump(source, now);
@@ -1631,6 +1786,7 @@ export class TaskService {
     const where = [
       visibleSql("t", 1),
       `(title ILIKE $2 OR brief ILIKE $2 OR next_action ILIKE $2 OR waiting_for ILIKE $2
+        OR COALESCE(question->>'prompt', '') ILIKE $2
         OR EXISTS (SELECT 1 FROM activity a WHERE a.task_id = t.id AND a.body ILIKE $2))`,
     ];
     const param = (v: unknown) => {

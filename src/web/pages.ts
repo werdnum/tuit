@@ -67,13 +67,21 @@ function itemRow(
     badge?: boolean;
     area?: boolean;
     menu?: Html;
+    /** Show one-tap answer buttons directly in the row when the task has a pending question. */
+    inlineQuestion?: boolean;
     /** Give the row an id, so a link can scroll back to it. */
     anchor?: boolean;
   },
 ): Html {
   const t = item.task;
   const menu = opts.done ? undefined : opts.menu;
-  const cls = [opts.done ? "done" : "", item.urgent ? "urgent" : "", menu ? "has-menu" : ""]
+  const q = !opts.done && opts.inlineQuestion ? t.question : null;
+  const cls = [
+    opts.done ? "done" : "",
+    item.urgent ? "urgent" : "",
+    menu ? "has-menu" : "",
+    q ? "has-question" : "",
+  ]
     .join(" ")
     .trim();
   const tick = opts.tick !== false;
@@ -82,13 +90,26 @@ function itemRow(
     : tick
       ? doneForm(t, opts.backTo)
       : "";
+  const qBlock = q
+    ? html`<div class="row-question ${tick ? "" : "solo"}" data-row-question>
+        <div class="row-q-prompt">${q.prompt}</div>
+        <form class="row-q-options" method="post" action="/tasks/${t.id}/answer">
+          ${back(opts.backTo)}
+          <input type="hidden" name="expected_revision" value="${t.revision}">
+          ${q.options.map(
+            (opt) =>
+              html`<button class="${opt.recommended ? "rec" : ""}" name="answer" value="${opt.label}" data-q-option>${opt.label}</button>`,
+          )}
+        </form>
+      </div>`
+    : "";
   return html`<li class="${cls}" data-task="${t.id}"${opts.anchor ? raw(` id="t-${t.id}"`) : ""}>
     ${tickHtml}
     <a class="row-main ${tick ? "" : "solo"}" href="/tasks/${t.id}">
       <span class="row-title">${t.title} ${opts.badge ? stateBadge(t) : ""} ${opts.area === false ? "" : areaBadge(t)} ${privateBadge(t)}</span>
       ${item.why || t.parent_title ? html`<span class="row-why">${t.parent_title ? html`<span data-row-part-of>Part of ${t.parent_title}</span>${item.why ? " · " : ""}` : ""}${item.why}</span>` : ""}
     </a>
-    ${menu ?? html`<span class="chev" aria-hidden="true">›</span>`}
+    ${menu ? html`${qBlock}${menu}` : html`<span class="chev" aria-hidden="true">›</span>${qBlock}`}
   </li>`;
 }
 
@@ -140,10 +161,15 @@ function rowMenu(item: QueueItem, opts: { backTo: string; now: Date; listId: str
   </details>`;
 }
 
-/** "next: Alex" says nothing to Alex about his own list. */
+/** "next: Alex" says nothing to Alex about his own list; inline questions show their own prompt. */
 function quiet(ctx: Ctx, items: QueueItem[]): QueueItem[] {
   const mine = ctx.users.find((u) => u.id === ctx.me.userId)?.name;
-  return items.map((i) => (mine && i.why === `next: ${mine}` ? { ...i, why: "" } : i));
+  return items.map((i) => {
+    if (mine && i.why === `next: ${mine}`) return { ...i, why: "" };
+    if (i.task.question && i.why === `decision: ${i.task.question.prompt}`)
+      return { ...i, why: "" };
+    return i;
+  });
 }
 
 function list(rows: Html[], label: string): Html {
@@ -155,12 +181,13 @@ function urgentStrip(
   backTo: string,
   label = "Time-critical",
   menu?: (i: QueueItem) => Html,
+  inlineQuestion = false,
 ): Html {
   if (items.length === 0) return html``;
   return html`<section class="strip" aria-label="Urgent">
     <h2>${label}</h2>
     ${list(
-      items.map((i) => itemRow(i, { backTo, menu: menu?.(i) })),
+      items.map((i) => itemRow(i, { backTo, menu: menu?.(i), inlineQuestion })),
       "Urgent",
     )}
   </section>`;
@@ -242,7 +269,7 @@ export function nowPage(ctx: Ctx, v: NowView, limit?: number): Html {
   const fileTo = v.area && v.area !== "none" ? v.area : null;
   const menu = (i: QueueItem) => rowMenu(i, { backTo: self, now: ctx.now, listId: "area-names" });
   const row = (i: QueueItem, done = false) =>
-    itemRow(i, { done, backTo: self, area: v.area === null, menu: menu(i) });
+    itemRow(i, { done, backTo: self, area: v.area === null, menu: menu(i), inlineQuestion: true });
   const areaNames = html`<datalist id="area-names">${v.areas
     .filter((a) => a !== "none")
     .map((a) => html`<option value="${a}"></option>`)}</datalist>`;
@@ -308,7 +335,13 @@ export function nowPage(ctx: Ctx, v: NowView, limit?: number): Html {
         also.length
           ? html`<h2>${alsoHeading}</h2>${list(
               also.map((i) =>
-                itemRow(i, { backTo: self, area: v.area === null, menu: menu(i), anchor: true }),
+                itemRow(i, {
+                  backTo: self,
+                  area: v.area === null,
+                  menu: menu(i),
+                  inlineQuestion: true,
+                  anchor: true,
+                }),
               ),
               alsoHeading,
             )}`
@@ -361,7 +394,7 @@ export function nowPage(ctx: Ctx, v: NowView, limit?: number): Html {
       ${capture}
       ${chips}
       ${v.away ? awayBanner(v.away, ctx) : ""}
-      ${urgentStrip(urgent, self, undefined, menu)}
+      ${urgentStrip(urgent, self, undefined, menu, true)}
       ${shortlist}
       ${browseAreaLink}
       ${hiddenLines}
@@ -393,6 +426,9 @@ const ACTION_ICONS = {
   ),
   handoff: raw(
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12h7"/><path d="M12.5 8.5L16 12l-3.5 3.5"/></svg>`,
+  ),
+  question: raw(
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.6 1.3c0 1.7-2.1 2-2.1 3.2"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>`,
   ),
   waiting: raw(
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12"/><path d="M6 21h12"/><path d="M7 3v4a5 5 0 0 0 5 5 5 5 0 0 0 5-5V3"/><path d="M7 21v-4a5 5 0 0 1 5-5 5 5 0 0 1 5 5v4"/></svg>`,
@@ -506,6 +542,38 @@ export function detailPage(
       }</p>`
     : html`<p class="next" data-next>Next: <strong>${actorText(t.next_actor, users, me)}</strong>${t.next_action ? html` — ${t.next_action}` : ""}</p>`;
 
+  const questionBox =
+    !closed && t.question
+      ? html`<section class="card pad question-card" data-question aria-label="Question">
+          <div class="question-head">
+            <span class="badge done">Question</span>
+            <span class="small muted">Sends back to ${actorText(t.question.return_to, users, me)}</span>
+          </div>
+          <div class="question-prompt">${t.question.prompt}</div>
+          <form method="post" action="${self}/answer" class="question-options">
+            ${back(self)}${rev}
+            ${t.question.options.map(
+              (
+                opt,
+              ) => html`<button class="${opt.recommended ? "rec" : ""}" name="answer" value="${opt.label}" data-q-option>
+                <span class="opt-row"><span>${opt.label}</span>${opt.recommended ? html`<span class="badge done">Recommended</span>` : ""}</span>
+                ${opt.description ? html`<span class="opt-desc">${opt.description}</span>` : ""}
+              </button>`,
+            )}
+          </form>
+          <details class="question-other">
+            <summary>Other answer or add a note…</summary>
+            <form method="post" action="${self}/answer">
+              ${back(self)}${rev}
+              <label class="field"><span>Answer</span><input type="text" name="answer" required placeholder="Type another answer…" list="q-options-${t.id}"></label>
+              <datalist id="q-options-${t.id}">${t.question.options.map((opt) => html`<option value="${opt.label}"></option>`)}</datalist>
+              <label class="field"><span>Note (optional)</span><textarea name="note" placeholder="Extra context for ${actorText(t.question.return_to, users, me)}…"></textarea></label>
+              <button class="wide">Send answer</button>
+            </form>
+          </details>
+        </section>`
+      : "";
+
   const waitingBox =
     t.state === "waiting" && t.waiting
       ? html`<div class="card pad" data-waiting>
@@ -606,6 +674,23 @@ export function detailPage(
               <label class="field"><span>Next action</span><input type="text" name="next_action" value="${t.next_action}" placeholder="What should they do next?"></label>
               <label class="field"><span>Note</span><textarea name="note" placeholder="Context for them (optional)"></textarea></label>
               <button class="wide">Hand off</button>
+            </form>`,
+          })}
+          ${actionRow({
+            title: "Ask a question",
+            sub: "Hand over a choice that returns on answer",
+            icon: ACTION_ICONS.question,
+            tone: "blue",
+            body: html`<form method="post" action="${self}/question">
+              ${back(self)}${rev}
+              <label class="field"><span>Ask</span><select name="to">${handoffOptions.map(
+                (o) => html`<option value="${o.value}">${o.label}</option>`,
+              )}</select></label>
+              <label class="field other-agent"><span>Agent name</span><input type="text" name="agent" placeholder="e.g. family-assistant" autocapitalize="off" autocomplete="off"></label>
+              <label class="field"><span>Question</span><input type="text" name="prompt" required placeholder="e.g. Book 10am plumber or wait for 2nd quote?"></label>
+              <label class="field"><span>Options (one per line, 2–6)</span><textarea name="options" required placeholder="Book 10am&#10;Wait for 2nd quote"></textarea></label>
+              <label class="field"><span>Note (optional)</span><textarea name="note" placeholder="Extra context (optional)"></textarea></label>
+              <button class="wide">Ask and hand off</button>
             </form>`,
           })}
           ${actionRow({
@@ -759,6 +844,7 @@ export function detailPage(
       ${mergedInto ? html`<p class="small muted" data-merged-into>Merged into <a href="/tasks/${mergedInto.id}">${mergedInto.title}</a></p>` : ""}
       ${statusLine}
       ${nextLine}
+      ${questionBox}
       ${s.routine && !s.urgent ? html`<p class="small muted" data-routine>${s.routine.label}</p>` : ""}
       ${waitingBox}
       ${blocksBox}

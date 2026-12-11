@@ -292,7 +292,8 @@ function scopeChecks(cfg: QueueConfig, a: Assessment, viewer: Principal): Check[
     });
   }
   if (cfg.text) {
-    const hay = `${t.title}\n${t.brief}\n${t.next_action}`.toLowerCase();
+    const hay =
+      `${t.title}\n${t.brief}\n${t.next_action}\n${t.question?.prompt ?? ""}`.toLowerCase();
     checks.push({
       check: "text",
       ok: hay.includes(cfg.text.toLowerCase()),
@@ -440,6 +441,7 @@ export function whyShown(a: Assessment, now: Date, users: UserInfo[]): string {
   if (a.follow_up_due) return a.label;
   if (a.target && momentStart(a.target) <= now) return `target ${describeMoment(a.target, now)}`;
   if (a.routine) return a.routine.label;
+  if (t.question) return `decision: ${t.question.prompt}`;
   if (t.next_actor.kind === "anyone") return "anyone can do this";
   return a.label || `next: ${actorLabel(t.next_actor, users)}`;
 }

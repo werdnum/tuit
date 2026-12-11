@@ -89,6 +89,21 @@ nonisolated struct Attachment: Codable, Hashable, Identifiable, Sendable {
     var addedAt: String
 }
 
+nonisolated struct QuestionOption: Codable, Hashable, Identifiable, Sendable {
+    var label: String
+    var description: String? = nil
+    var recommended: Bool? = nil
+    var id: String { label }
+}
+
+nonisolated struct Question: Codable, Hashable, Sendable {
+    var prompt: String
+    var options: [QuestionOption]
+    var returnTo: Actor
+    var askedAt: String
+    var askedBy: Author
+}
+
 nonisolated struct Author: Codable, Hashable, Sendable {
     var user: String?
     var agent: String?
@@ -125,6 +140,7 @@ nonisolated struct TaskItem: Codable, Hashable, Identifiable, Sendable {
     var prefers: [String]
     var recurrence: Recurrence?
     var attachments: [Attachment]
+    var question: Question? = nil
     /// Parts still open or waiting; absent when there are none.
     var openParts: Int? = nil
     var lastDoneAt: String?

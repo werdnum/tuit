@@ -480,6 +480,15 @@ async function printTask(
       : "";
     row("waiting", `${what} (since ${fmtInstant(w.since, false)}${fu})`);
   }
+  if (t.question) {
+    const q = t.question;
+    row("question", `${q.prompt}  ${c.dim(`(returns to ${actorText(q.return_to, names)})`)}`);
+    q.options.forEach((opt, i) => {
+      const rec = opt.recommended ? c.green(" (recommended)") : "";
+      const desc = opt.description ? c.dim(` — ${opt.description}`) : "";
+      out(`          ${i + 1}. ${opt.label}${rec}${desc}`);
+    });
+  }
   if (v.part_of) row("part of", `${v.part_of.title} ${c.dim(v.part_of.id)}`);
   for (const [i, k] of (v.parts ?? []).entries()) {
     row(i === 0 ? "parts" : "", `${c.dim(k.id)}  ${stateBadge(k.state).padEnd(10)} ${k.title}`);
@@ -771,6 +780,60 @@ const commands: Record<string, Command> = {
         note: textOpt(ctx.values, "note", stdinUsed),
         next_action: str(ctx.values, "action"),
         brief: textOpt(ctx.values, "brief", stdinUsed),
+      });
+    },
+  },
+  ask: {
+    usage:
+      "tuit ask <id> <actor> <prompt> -o LABEL -o LABEL [-o ...] [--recommend LABEL]\n" +
+      "         [--return-to ACTOR] [--note T] [--brief T] [--action T] [--rev N]",
+    summary: "Hand a task over with a question and 2–6 options (answering sends it back)",
+    options: {
+      option: { type: "string", short: "o", multiple: true },
+      recommend: { type: "string" },
+      "return-to": { type: "string" },
+      note: { type: "string" },
+      brief: { type: "string" },
+      action: { type: "string" },
+      rev: { type: "string" },
+    },
+    run(ctx) {
+      const to = need(ctx.args, 1, "actor (me, anyone, a person, or agent:<name>)");
+      const prompt = ctx.args.slice(2).join(" ").trim();
+      if (!prompt) throw new CliError("Missing question prompt", EXIT.usage);
+      const rawOptions = (ctx.values.option as string[] | undefined) ?? [];
+      if (rawOptions.length < 2) {
+        throw new CliError("Give at least two options with -o / --option", EXIT.usage);
+      }
+      const recommend = str(ctx.values, "recommend")?.trim().toLowerCase();
+      const options = rawOptions.map((label) =>
+        recommend && label.trim().toLowerCase() === recommend
+          ? { label, recommended: true }
+          : label,
+      );
+      return taskMutation(ctx, `Asked ${to}:`, (id) => `/api/tasks/${id}/question`, {
+        to,
+        prompt,
+        options,
+        return_to: str(ctx.values, "return-to"),
+        note: str(ctx.values, "note"),
+        brief: str(ctx.values, "brief"),
+        next_action: str(ctx.values, "action"),
+        expected_revision: intOpt(ctx.values, "rev"),
+      });
+    },
+  },
+  answer: {
+    usage: "tuit answer <id> <answer...> [--note T] [--rev N]",
+    summary: "Answer a task's pending question (records the decision and hands it back)",
+    options: { note: { type: "string" }, rev: { type: "string" } },
+    run(ctx) {
+      const answer = ctx.args.slice(1).join(" ").trim();
+      if (!answer) throw new CliError("Missing answer", EXIT.usage);
+      return taskMutation(ctx, "Answered:", (id) => `/api/tasks/${id}/answer`, {
+        answer,
+        note: str(ctx.values, "note"),
+        expected_revision: intOpt(ctx.values, "rev"),
       });
     },
   },

@@ -16,7 +16,9 @@ import { ZONE } from "../domain/time.ts";
 import {
   type ActivityEntry,
   ActorInput,
+  AnswerQuestionInput,
   AreaInput,
+  AskQuestionInput,
   AttachInput,
   CheckpointInput,
   ClaimIdInput,
@@ -55,6 +57,8 @@ export const TOOL_NAMES = [
   "update_task",
   "checkpoint",
   "hand_off",
+  "ask_question",
+  "answer_question",
   "complete_task",
   "skip_routine",
   "close_task",
@@ -97,7 +101,7 @@ Household user ids: ${users.map((u) => u.id).join(", ")}. Timezone: ${ZONE}.
 Model
 - title = the outcome. brief = short current situation (constraints, links, what's been found). next_action = the single next step. next_actor = whose turn it is (a user, agent:<name>, or anyone). owner = who is ultimately responsible (the creator; rarely changes).
 - States: open (actionable, maybe later); waiting (reply = waiting on something external, optional follow_up to chase; until = nothing to do before a moment; task = blocked by another task); done; expired (no longer relevant or possible, notes kept); shelved (gone cold, still searchable). Nothing is deleted.
-- A human decision needed is NOT waiting: hand off to that human with next_action "Decide: ...". That puts it in their Now.
+- A human decision needed is NOT waiting: hand off to that human with next_action "Decide: ...". That puts it in their Now. When the decision is a binary choice or a small set of options (2–6), use ask_question instead: the person can tap an option and Tuit records their decision and hands the task back automatically.
 - Moments are a calendar date ("sat") or an exact instant ("sat 9am"); they never collapse into each other. Fields: available_from, target (not overdue when missed), deadline (consequences), expires (auto-expires after).
 - Routines (recurrence after_completion / since_done) are one persistent task: complete_task records a completion and it rests; skip_routine passes without resetting "last done".
 - area = which part of life a task belongs to ("home", "tuit", "cluster"): one optional word per task, not a hierarchy. Reuse an existing area (now lists them) rather than inventing near-duplicates. A title captured as "#tuit fix the feed" sets it. An area can be hidden by default (set_area): its tasks stay out of the person's Now and unnamed queues, never out of your own inbox or claim_next.
@@ -145,6 +149,7 @@ const row = (t: Task) =>
     area: t.area,
     next_action: t.next_action,
     next_actor: t.next_actor,
+    question: t.question,
     waiting: t.waiting,
     available_from: t.available_from,
     target: t.target,
@@ -405,6 +410,35 @@ export async function buildMcpServer(
           "handoff",
         ),
       ),
+  );
+
+  tool(
+    "ask_question",
+    "Hand a task to someone with a single bounded question and 2–6 options. Answering records their decision in history and automatically hands the task back to return_to (which defaults to you). Prefer this over plain hand_off for binary decisions or a few clear choices.",
+    AskQuestionInput.extend({
+      task_id: taskId,
+      to: ActorInput.describe(actorDescription),
+      return_to: ActorInput.optional().describe(
+        `Who gets the task back once answered (defaults to ${p.agent ? `agent:${p.agent}` : "you"}).`,
+      ),
+    }),
+    WRITE,
+    async ({ task_id, ...input }) => written(await tasks.askQuestion(p, task_id, input)),
+  );
+
+  tool(
+    "answer_question",
+    "Answer a task's pending question with one of its option labels or a custom answer (plus an optional note). Records a decision in history, clears the question, and hands the task back to question.return_to.",
+    AnswerQuestionInput.extend({
+      task_id: taskId,
+      answer: z
+        .string()
+        .min(1)
+        .max(2000)
+        .describe("The chosen option's label, or a custom answer if none of the options fit."),
+    }),
+    WRITE,
+    async ({ task_id, ...input }) => written(await tasks.answerQuestion(p, task_id, input)),
   );
 
   tool(

@@ -150,6 +150,123 @@ struct HandOffSheet: View {
     }
 }
 
+struct AskQuestionSheet: View {
+    @Environment(Session.self) private var session
+    let task: TaskItem
+    let done: () async -> Void
+    @State private var to = "anyone"
+    @State private var agent = ""
+    @State private var prompt = ""
+    @State private var optionsText = ""
+    @State private var note = ""
+
+    private var target: String { to == "agent" ? "agent:\(agent.trimmed)" : to }
+    private var knownAgents: [String] { session.me?.agents ?? [] }
+    private var parsedOptions: [String] {
+        optionsText
+            .split(whereSeparator: \.isNewline)
+            .map { String($0).trimmed }
+            .filter { !$0.isEmpty }
+    }
+    private var canSubmit: Bool {
+        (to != "agent" || !agent.trimmed.isEmpty)
+            && !prompt.trimmed.isEmpty
+            && parsedOptions.count >= 2
+            && parsedOptions.count <= 6
+    }
+
+    var body: some View {
+        SheetForm(title: "Ask a question", action: "Ask", canSubmit: canSubmit, submit: { api in
+            let _: TaskView = try await api.post("/tasks/\(task.id)/question", AskQuestionBody(
+                to: target,
+                prompt: prompt.trimmed,
+                options: parsedOptions,
+                note: note.trimmed.isEmpty ? nil : note.trimmed,
+                expectedRevision: task.revision
+            ))
+        }, done: done) {
+            Section {
+                Picker("Ask", selection: $to) {
+                    ForEach(session.me?.household ?? [], id: \.id) { u in
+                        Text(u.id == session.me?.user?.id ? "\(u.name) (me)" : u.name).tag(u.id)
+                    }
+                    Text("Anyone").tag("anyone")
+                    ForEach(knownAgents, id: \.self) { a in
+                        Text("Agent: \(a)").tag("agent:\(a)")
+                    }
+                    Text(knownAgents.isEmpty ? "An agent…" : "Another agent…").tag("agent")
+                }
+                if to == "agent" {
+                    TextField("Agent name, e.g. family-assistant", text: $agent)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+            }
+            Section("Question") {
+                TextField("e.g. Book 10am plumber or wait?", text: $prompt, axis: .vertical)
+            }
+            Section {
+                TextField("One option per line (2–6)", text: $optionsText, axis: .vertical)
+                    .lineLimit(3...8)
+            } header: {
+                Text("Options")
+            } footer: {
+                Text("Answering records a decision and hands the task back to you.")
+            }
+            Section("Note") {
+                TextField("Optional", text: $note, axis: .vertical).lineLimit(2...6)
+            }
+        }
+    }
+}
+
+struct AnswerQuestionSheet: View {
+    let task: TaskItem
+    let done: () async -> Void
+    @State private var answer = ""
+    @State private var note = ""
+
+    var body: some View {
+        SheetForm(title: "Answer", action: "Send", canSubmit: !answer.trimmed.isEmpty, submit: { api in
+            let _: TaskView = try await api.post("/tasks/\(task.id)/answer", AnswerQuestionBody(
+                answer: answer.trimmed,
+                note: note.trimmed.isEmpty ? nil : note.trimmed,
+                expectedRevision: task.revision
+            ))
+        }, done: done) {
+            if let q = task.question {
+                Section("Question") {
+                    Text(q.prompt).font(.callout)
+                }
+                Section("Pick an option or write your own") {
+                    ForEach(q.options) { opt in
+                        Button {
+                            answer = opt.label
+                        } label: {
+                            HStack {
+                                Text(opt.label)
+                                Spacer()
+                                if answer == opt.label {
+                                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                                }
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                    TextField("Your answer…", text: $answer, axis: .vertical)
+                }
+            } else {
+                Section("Answer") {
+                    TextField("Your answer…", text: $answer, axis: .vertical)
+                }
+            }
+            Section("Note") {
+                TextField("Optional context", text: $note, axis: .vertical).lineLimit(2...6)
+            }
+        }
+    }
+}
+
 struct WaitingSheet: View {
     let task: TaskItem
     let done: () async -> Void

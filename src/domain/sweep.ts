@@ -83,6 +83,7 @@ export async function sweep(db: Database, now: Date): Promise<void> {
         t.close_reason = `Expired ${describeMoment(t.expires, now)}`;
         t.closed_at = momentEnd(t.expires).toISOString();
         t.waiting = null;
+        t.question = null;
         t.claim = null;
         t.revision += 1;
         t.updated_at = now.toISOString();

@@ -80,8 +80,13 @@ test("a connector that has signed in is offered by name when handing a task off"
   const { task } = await (await server.api("alex", "family-assistant")).post("/api/tasks", {
     title: "plan the week",
   });
-  const handoffOptions = async () =>
-    (await (await alex.fetch(`/tasks/${task.id}`)).text()).match(/<option value="agent:[^"]+"/g);
+  const handoffOptions = async () => {
+    const html = await (await alex.fetch(`/tasks/${task.id}`)).text();
+    const form = html.match(
+      new RegExp(`<form method="post" action="/tasks/${task.id}/handoff">[\\s\\S]*?</form>`),
+    )?.[0];
+    return form?.match(/<option value="agent:[^"]+"/g);
+  };
 
   expect(await handoffOptions()).toEqual(['<option value="agent:family-assistant"']);
   expect(await mcpStatus(await connectorToken("sam@example.com"))).toBe(200);

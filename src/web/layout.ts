@@ -108,8 +108,25 @@ ul.list > li:first-child { border-top: 0; }
 .chev { color: var(--muted); padding-right: 12px; font-size: 20px; }
 li.done .row-title { text-decoration: line-through; color: var(--muted); }
 li.urgent .row-why { color: var(--urgent); font-weight: 500; }
-ul.list > li.has-menu { position: relative; flex-wrap: wrap; }
+ul.list > li.has-menu, ul.list > li.has-question { position: relative; flex-wrap: wrap; }
 li.has-menu .row-main { padding-right: 48px; }
+.row-question { flex: 1 0 100%; padding: 0 16px 12px 56px; }
+.row-question.solo { padding-left: 16px; }
+.row-q-prompt { font-size: 14px; color: var(--text); margin-bottom: 8px; }
+.row-q-options { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.row-q-options button { font-size: 14px; font-weight: 500; min-height: 36px; padding: 6px 12px; border-radius: 10px; }
+.row-q-options button.rec { background: var(--accent); color: var(--on-accent); }
+.question-card { border: 1.5px solid var(--accent); margin: 12px 0; }
+.question-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.question-prompt { font-size: 18px; font-weight: 600; line-height: 1.3; margin: 4px 0 12px; }
+.question-options { display: grid; gap: 8px; margin: 0; }
+.question-options button { width: 100%; flex-direction: column; align-items: flex-start; text-align: left; padding: 12px 14px; gap: 2px; background: var(--bg); color: var(--text); border: 1px solid var(--line); }
+.question-options button.rec { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.question-options .opt-row { display: flex; align-items: center; gap: 8px; width: 100%; font-weight: 600; }
+.question-options .opt-desc { font-size: 14px; font-weight: 400; color: var(--muted); }
+details.question-other { margin-top: 10px; }
+details.question-other > summary { list-style: none; min-height: 36px; display: inline-flex; align-items: center; color: var(--accent); font-size: 14px; font-weight: 500; cursor: pointer; }
+details.question-other > summary::-webkit-details-marker { display: none; }
 details.rowmenu { flex: 1 0 100%; }
 details.rowmenu > summary { position: absolute; top: 0; right: 0; width: 48px; height: 56px; list-style: none; cursor: pointer;
   display: flex; align-items: center; justify-content: center; color: var(--muted); }

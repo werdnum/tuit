@@ -126,7 +126,8 @@ and webhook transport checks.
 - attachments as links, from the web (including Google's Drive picker when configured), iOS, MCP
   and the CLI;
 - task detail: Markdown brief and notes (with collapsible `<details>`), waiting-for (reply / until /
-  another task), snooze, hand off, done, done earlier, no longer relevant, shelve, reopen;
+  another task), bounded questions with one-tap answers that auto-return to the asker, snooze,
+  hand off, done, done earlier, no longer relevant, shelve, reopen;
 - dates versus instants, with derived dates stored as rules (e.g. deadline − 7 days);
 - completion-based and time-since-done routines;
 - queues: typed config with preview, explain and enable/disable, and contexts where requirements
