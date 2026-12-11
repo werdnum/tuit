@@ -849,7 +849,16 @@ export class TaskService {
       if (input.visibility !== undefined && input.visibility !== t.visibility) {
         if (t.owner !== p.userId) throw new ForbiddenError("Only the owner can change visibility");
         t.visibility = input.visibility;
-        if (t.visibility === "private") this.checkHandoffAllowed(t, t.next_actor);
+        if (t.visibility === "private") {
+          this.checkHandoffAllowed(t, t.next_actor);
+          if (
+            t.question &&
+            ((t.question.return_to.kind === "user" && t.question.return_to.user !== t.owner) ||
+              t.question.return_to.kind === "anyone")
+          ) {
+            t.question = null;
+          }
+        }
       }
       if (input.title !== undefined) t.title = input.title.trim();
       if (input.brief !== undefined) t.brief = input.brief;

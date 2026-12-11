@@ -158,6 +158,26 @@ test("private tasks enforce visibility on both recipient and return_to", async (
     options: ["Blue", "Green"],
   });
   expect(ok.task.question.return_to).toEqual({ kind: "agent", agent: "claude" });
+
+  // Making a household task private clears a question that would return to another person,
+  // while keeping a question that returns to the owner's own agent.
+  const { task: shared } = await alex.post("/api/tasks", { title: "Shared plan" });
+  await sam.post(`/api/tasks/${shared.id}/question`, {
+    to: "alex",
+    prompt: "Saturday or Sunday?",
+    options: ["Saturday", "Sunday"],
+  });
+  const privatized = await alex.patch(`/api/tasks/${shared.id}`, { visibility: "private" });
+  expect(privatized.task.question).toBeNull();
+
+  const { task: agentTask } = await alex.post("/api/tasks", { title: "Agent task" });
+  await claude.post(`/api/tasks/${agentTask.id}/question`, {
+    to: "me",
+    prompt: "Proceed?",
+    options: ["Yes", "No"],
+  });
+  const stillAsked = await alex.patch(`/api/tasks/${agentTask.id}`, { visibility: "private" });
+  expect(stillAsked.task.question?.return_to).toEqual({ kind: "agent", agent: "claude" });
 });
 
 test("closing, waiting, manual handoff, expiry, or PATCH null clears a pending question", async () => {
