@@ -101,7 +101,11 @@ export interface WatchedChange {
   types: string[];
   /** How a notification would describe it for the watching agent ("handoff", "ready"...). */
   category?: Category;
-  task: Pick<Task, "id" | "title" | "state" | "next_actor"> & { area?: string };
+  task: Pick<Task, "id" | "title" | "state" | "next_actor"> & {
+    area?: string;
+    /** Only when the task has any, so a receiver can route by a key it stored earlier. */
+    external_keys?: Record<string, string>;
+  };
   actor: { user?: string; agent?: string };
   /** Which of the watched resources this change touched. */
   watched: string[];
@@ -125,6 +129,7 @@ function describe(change: Change, through: number, p: Principal, watched: string
       state: t.state,
       next_actor: t.next_actor,
       ...(t.area ? { area: t.area } : {}),
+      ...(Object.keys(t.external_keys ?? {}).length > 0 ? { external_keys: t.external_keys } : {}),
     },
     actor: {
       ...(change.actor.user ? { user: change.actor.user } : {}),

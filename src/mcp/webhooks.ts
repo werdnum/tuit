@@ -95,6 +95,12 @@ const PAYLOAD_SCHEMA = {
         state: { type: "string" },
         next_actor: { type: "object" },
         area: { type: "string" },
+        external_keys: {
+          type: "object",
+          additionalProperties: { type: "string" },
+          description:
+            "The task's external keys (e.g. an id another system stored on it), present only when it has any",
+        },
       },
       required: ["id", "title", "state"],
     },

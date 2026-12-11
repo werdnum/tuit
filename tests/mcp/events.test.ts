@@ -428,3 +428,22 @@ test("a backlogged inbox judges each change by whose turn it was then, not now",
     ["checkpoint", "handed_off"],
   ]);
 });
+
+test("a change carries the task's external keys only when it has some", async () => {
+  const claude = await agentSession("alex", "claude");
+  const keyed = await alex.post("/api/tasks", {
+    title: "Book the plumber",
+    external_keys: { fa_thread_alex: "web_conv_abc" },
+  });
+  const plain = await alex.post("/api/tasks", { title: "Water the ferns" });
+  const start = await claude.call("wait_for_events", { wait_seconds: 0 });
+
+  await alex.post(`/api/tasks/${keyed.task.id}/handoff`, { to: "agent:claude" });
+  await alex.post(`/api/tasks/${plain.task.id}/handoff`, { to: "agent:claude" });
+  const got = await claude.call("wait_for_events", { after: start.cursor, wait_seconds: 0 });
+  const byId = new Map(got.changes.map((c: any) => [c.task.id, c.task]));
+  expect(byId.get(keyed.task.id)).toMatchObject({
+    external_keys: { fa_thread_alex: "web_conv_abc" },
+  });
+  expect(byId.get(plain.task.id)).not.toHaveProperty("external_keys");
+});
