@@ -15,7 +15,7 @@ struct TaskDetailScreen: View {
     @State private var confirmDone = false
 
     enum Sheet: String, Identifiable {
-        case note, handOff, waiting, complete, edit, attach
+        case note, handOff, askQuestion, answerOther, waiting, complete, edit, attach
         var id: String { rawValue }
     }
 
@@ -128,6 +128,47 @@ struct TaskDetailScreen: View {
                     }
                 }
                 .padding(.vertical, 4)
+            }
+
+            if !t.isClosed, let q = t.question {
+                Section {
+                    Text(q.prompt).font(.headline)
+                    ForEach(q.options) { opt in
+                        Button {
+                            Task { await mutate { api, t in
+                                try await api.post(
+                                    "/tasks/\(t.id)/answer",
+                                    AnswerQuestionBody(answer: opt.label, expectedRevision: t.revision)
+                                )
+                            } }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(opt.label).font(.body.weight(.semibold))
+                                    if opt.recommended == true {
+                                        Text("Recommended")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                    }
+                                }
+                                if let desc = opt.description, !desc.isEmpty {
+                                    Text(desc).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    Button { sheet = .answerOther } label: {
+                        Label("Other answer or add a note…", systemImage: "text.bubble")
+                    }
+                    .foregroundStyle(.secondary)
+                } header: {
+                    Text("Question")
+                } footer: {
+                    Text("Answering records your decision and sends this back to \(session.actorName(q.returnTo)).")
+                }
             }
 
             Section("Next") {
@@ -309,6 +350,14 @@ struct TaskDetailScreen: View {
                         tint: .blue
                     )
                 }
+                Button { sheet = .askQuestion } label: {
+                    ActionRowLabel(
+                        title: "Ask a question…",
+                        subtitle: "Hand over a choice that returns on answer",
+                        systemImage: "questionmark.bubble",
+                        tint: .blue
+                    )
+                }
                 if t.state == "waiting" {
                     Button {
                         Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/checkpoint", CheckpointBody(note: "No longer waiting", state: "open", expectedRevision: t.revision)) } }
@@ -400,6 +449,8 @@ struct TaskDetailScreen: View {
         switch which {
         case .note: NoteSheet(task: t) { await load() }
         case .handOff: HandOffSheet(task: t) { await load() }
+        case .askQuestion: AskQuestionSheet(task: t) { await load() }
+        case .answerOther: AnswerQuestionSheet(task: t) { await load() }
         case .waiting: WaitingSheet(task: t) { await load() }
         case .complete: CompleteEarlierSheet(task: t) { await load() }
         case .edit: EditTaskSheet(task: t) { await load() }

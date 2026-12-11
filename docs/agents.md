@@ -45,9 +45,12 @@ Revoking a token in Settings takes effect immediately.
 - **Record progress with `checkpoint`, and always say whose turn it is next** (`next_actor`: yourself
   as `agent:<name>`, a person, or `anyone`). The server refuses an agent checkpoint without one, so a
   note can never claim "waiting for Alex" without the task landing in Alex's Now.
-- **A decision a person can make now is a handoff, not a wait.** Hand it to them, with the next
-  action written as "Decide: ...". Use `waiting` only for things outside the household: a reply, a
-  date, or another task.
+- **A decision a person can make now is a handoff, not a wait.** When it's a binary choice or
+  2–6 clear options, use `ask_question` (`tuit ask` in the CLI): the person sees tappable buttons
+  right on Now and task detail, and answering records a `decision` and hands the task straight back
+  to you automatically. For open-ended decisions, hand it to them with the next action written as
+  "Decide: ...". Use `waiting` only for things outside the household: a reply, a date, or another
+  task.
 - **Keep the brief current, and short.** The brief is the only context the next agent, or the person, is
   guaranteed to read. A handoff that relies on your own session memory has failed. It is read on a
   phone, so a few lines of current state, not a dossier.

@@ -609,7 +609,9 @@ export class Notifier {
     let body: string;
     switch (category) {
       case "handoff":
-        body = join(`${who} handed this to ${turn}`, next);
+        body = t.question
+          ? `${who} asked ${turn}: ${t.question.prompt}`
+          : join(`${who} handed this to ${turn}`, next);
         break;
       case "ready":
         if (data("follow_up_due")) body = join(`Time to chase: ${t.waiting?.for || "a reply"}`);

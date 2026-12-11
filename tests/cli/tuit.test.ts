@@ -377,3 +377,35 @@ test("conflicting inline and file flags or double stdin usage fail with usage ex
   expect(missingFile.code).toBe(2);
   expect(missingFile.stderr).toMatch(/Can't read --brief-file/);
 });
+
+test("ask hands over a question with options and answer sends it back", async () => {
+  const id = await addId("Restart cluster node", "--to", "agent:claude");
+  const agent = tuitAs(server, await server.mintToken("alex", "claude"));
+
+  const asked = await agent(
+    "ask",
+    id,
+    "me",
+    "Restart now or tonight?",
+    "-o",
+    "Restart now",
+    "-o",
+    "Wait until tonight",
+    "--recommend",
+    "Wait until tonight",
+  );
+  expect(asked.code).toBe(0);
+
+  const shown = await run("show", id);
+  expect(shown).toContain("Restart now or tonight?");
+  expect(shown).toContain("1. Restart now");
+  expect(shown).toContain("2. Wait until tonight (recommended)");
+  expect(shown).toContain("returns to agent:claude");
+
+  const answered = JSON.parse(
+    await run("answer", id, "Wait until tonight", "--note", "After 10pm please", "--json"),
+  );
+  expect(answered.task.question).toBeNull();
+  expect(answered.task.next_actor).toEqual({ kind: "agent", agent: "claude" });
+  expect(answered.task.next_action).toBe("Decided: Wait until tonight");
+});

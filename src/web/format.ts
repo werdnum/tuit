@@ -103,6 +103,8 @@ export function activityText(
     state?: { from: string; to: string };
     waiting?: { for?: string };
     reported_as?: Moment;
+    question_asked?: { prompt?: string };
+    question_answer?: { prompt?: string; answer?: string };
   };
   switch (e.kind) {
     case "created":
@@ -126,7 +128,12 @@ export function activityText(
       return { head: "System", body: e.body };
     default: {
       const bits: string[] = [];
-      if (data.handed_to) bits.push(`Handed to ${actorText(data.handed_to, users, me)}`);
+      if (data.question_answer) bits.push("Answered");
+      if (data.question_asked && data.handed_to) {
+        bits.push(`Asked ${actorText(data.handed_to, users, me)}`);
+      } else if (data.handed_to) {
+        bits.push(`Handed to ${actorText(data.handed_to, users, me)}`);
+      }
       if (data.state?.to === "waiting") {
         bits.push(`Waiting${data.waiting?.for ? ` for ${data.waiting.for}` : ""}`);
       } else if (data.state?.to === "open") bits.push("Back in play");

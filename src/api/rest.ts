@@ -193,6 +193,14 @@ export function restApi(app: App): Hono<AuthEnv> {
     }),
   );
   api.post(
+    "/tasks/:id/question",
+    mutation((id, input, c) => tasks.askQuestion(c.get("principal"), id, input)),
+  );
+  api.post(
+    "/tasks/:id/answer",
+    mutation((id, input, c) => tasks.answerQuestion(c.get("principal"), id, input)),
+  );
+  api.post(
     "/tasks/:id/complete",
     mutation((id, input, c) => tasks.complete(c.get("principal"), id, input)),
   );

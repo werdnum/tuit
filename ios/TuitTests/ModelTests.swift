@@ -243,3 +243,31 @@ let taskJSON = #"""
         ),
     ])
 }
+
+@Test func decodesAndEncodesQuestionBodies() throws {
+    let withQuestion = taskJSON.replacingOccurrences(
+        of: #""attachments":[]"#,
+        with: #""attachments":[],"question":{"prompt":"Book 10am or wait?","options":[{"label":"Book 10am","description":"$180","recommended":true},{"label":"Wait"}],"return_to":{"kind":"agent","agent":"claude"},"asked_at":"2026-09-29T23:02:00.000Z","asked_by":{"user":"alex","agent":"claude"}}"#
+    )
+    let view = try API.decoder.decode(TaskView.self, from: Data(withQuestion.utf8))
+    #expect(view.task.question?.prompt == "Book 10am or wait?")
+    #expect(view.task.question?.options.count == 2)
+    #expect(view.task.question?.options.first?.recommended == true)
+    #expect(view.task.question?.returnTo == .agent("claude"))
+
+    let older = try API.decoder.decode(TaskView.self, from: Data(taskJSON.utf8))
+    #expect(older.task.question == nil)
+
+    let askData = try API.encoder.encode(AskQuestionBody(to: "alex", prompt: "Thai or pizza?", options: ["Thai", "Pizza"], expectedRevision: 2))
+    let askJson = try JSONSerialization.jsonObject(with: askData) as! [String: Any]
+    #expect(askJson["expected_revision"] as? Int == 2)
+    #expect(askJson["idempotency_key"] is String)
+    #expect(API.canQueue("POST", "/tasks/abc/question", askData))
+
+    let answerData = try API.encoder.encode(AnswerQuestionBody(answer: "Book 10am", note: "Thanks", expectedRevision: 3))
+    let answerJson = try JSONSerialization.jsonObject(with: answerData) as! [String: Any]
+    #expect(answerJson["answer"] as? String == "Book 10am")
+    #expect(answerJson["expected_revision"] as? Int == 3)
+    #expect(answerJson["idempotency_key"] is String)
+    #expect(API.canQueue("POST", "/tasks/abc/answer", answerData))
+}

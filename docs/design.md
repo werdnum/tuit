@@ -87,7 +87,12 @@ from others, and a household queue shows each viewer only what that viewer may s
     may see).
 
   "Waiting for a human decision" is not a waiting state. It is a handoff: `open`, next actor =
-  that human, next action = "Decide: ...". That puts it in their Now.
+  that human, next action = "Decide: ...". That puts it in their Now. For a bounded decision
+  (a binary choice or 2–6 options), the task can also carry a single pending **question**
+  (`prompt`, `options`, and `return_to`, defaulting to whoever asked): tapping an option (or
+  supplying a custom answer with an optional note) atomically logs a `decision`, clears the
+  question, and hands the task straight back to `return_to`. Closing, waiting, or handing off
+  to someone else clears a pending question automatically.
 
 ### Time
 

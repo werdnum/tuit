@@ -188,6 +188,22 @@ struct HandoffBody: Encodable {
     var idempotencyKey = UUID().uuidString
 }
 
+struct AskQuestionBody: Encodable {
+    var to: String
+    var prompt: String
+    var options: [String]
+    var note: String? = nil
+    var expectedRevision: Int? = nil
+    var idempotencyKey = UUID().uuidString
+}
+
+struct AnswerQuestionBody: Encodable {
+    var answer: String
+    var note: String? = nil
+    var expectedRevision: Int? = nil
+    var idempotencyKey = UUID().uuidString
+}
+
 struct CompleteBody: Encodable {
     // Keep when you did it, even if delivery waits until after a flight.
     var at: String? = ISO8601DateFormatter().string(from: .now)

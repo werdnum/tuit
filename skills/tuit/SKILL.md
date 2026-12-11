@@ -85,11 +85,20 @@ like `sat`, `tomorrow 9am` and `2026-11-04` are read in the household's time zon
 
 5. **Finish properly.**
    - Waiting for a person to review or decide: hand it to them. A decision is a handoff, not a
-     wait. Phrase the next action as `Decide: ...` when they have to choose.
+     wait. When it's a binary choice or a few clear options (2–6), use `tuit ask` so they can
+     tap an answer and have the task sent straight back to you:
 
      ```bash
-     tuit handoff <id> andrew --action "Decide: restart the pod now or wait for the weekend" \
+     tuit ask <id> andrew "Restart the pod now or wait for the weekend?" \
+       -o "Restart now" -o "Wait for weekend" --recommend "Wait for weekend" \
        --note "Both options and their risk are in the brief."
+     ```
+
+     Otherwise hand it over with a `Decide: ...` next action:
+
+     ```bash
+     tuit handoff <id> andrew --action "Decide: how to handle the renewal" \
+       --note "Options are in the brief."
      ```
 
    - Waiting on something outside the household: `tuit wait <id> "reply from the plumber"
@@ -142,6 +151,8 @@ mostly read on a phone. Never dump a multi-sentence update as one dense paragrap
 | `tuit merge <dup-id> <target-id> [--note T]` | Fold a duplicate task into a surviving target task (closes the duplicate, unions external keys, adds a note on the target without re-notifying) |
 | `tuit add <title> [--to ACTOR] [--brief T \| --brief-file F] [--action T] [--area A] [--deadline X]` | Capture a follow-up instead of leaving it in chat |
 | `tuit edit <id> [--title T] [--brief T \| --brief-file F] [--action T] [--done-means T] [--area A] [--rev N]` | Change fields. `--rev` refuses if someone else changed it first |
+| `tuit ask <id> <actor> <prompt> -o A -o B [--recommend A]` | Hand a task over with a bounded question; answering hands it back automatically |
+| `tuit answer <id> <answer> [--note T]` | Answer a pending question and hand the task back |
 | `tuit changes [--after CURSOR\|latest]` | The change feed, with a cursor to resume from |
 | `tuit why <id>` | Why a task is or isn't in Now |
 

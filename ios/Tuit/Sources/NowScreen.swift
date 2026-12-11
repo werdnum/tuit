@@ -198,8 +198,35 @@ struct NowScreen: View {
     }
 
     private func row(_ item: QueueItem, done: Bool = false) -> some View {
-        NavigationLink(value: item.task.id) {
-            TaskRow(item: item, done: done)
+        Group {
+            if !done, let q = item.task.question {
+                VStack(alignment: .leading, spacing: 8) {
+                    NavigationLink(value: item.task.id) {
+                        TaskRow(item: item, done: done)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(q.options) { opt in
+                                Button(opt.label) {
+                                    Task { await act(item) { api in
+                                        let _: TaskView = try await api.post(
+                                            "/tasks/\(item.task.id)/answer",
+                                            AnswerQuestionBody(answer: opt.label, expectedRevision: item.task.revision)
+                                        )
+                                    } }
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(opt.recommended == true ? .accentColor : .secondary)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                }
+            } else {
+                NavigationLink(value: item.task.id) {
+                    TaskRow(item: item, done: done)
+                }
+            }
         }
         .contextMenu { TaskShareButton(task: item.task) }
         .swipeActions(edge: .leading) {
@@ -332,6 +359,7 @@ struct TaskRow: View {
 
     private var icon: String {
         if item.urgent { return "exclamationmark.circle" }
+        if item.task.question != nil { return "questionmark.circle" }
         if item.task.recurrence != nil { return "arrow.triangle.2.circlepath" }
         if item.task.state == "waiting" { return "hourglass" }
         return "circle"
@@ -339,6 +367,7 @@ struct TaskRow: View {
 
     private var tint: Color {
         if item.urgent { return .red }
+        if item.task.question != nil { return .accentColor }
         if item.stale { return .orange }
         return .secondary
     }

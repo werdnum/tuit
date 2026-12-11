@@ -109,6 +109,46 @@ test("a second agent in a new session continues from the brief alone", async () 
   });
 });
 
+test("ask_question hands a bounded choice to the human and answering sends it back to the agent", async () => {
+  const { task } = await alex.post("/api/tasks", {
+    title: "Renew domain name",
+    next_actor: "agent:claude",
+  });
+  const claude = await agentSession("alex", "claude");
+  const claimed = await claude.call("claim_next", {});
+  const asked = await claude.call("ask_question", {
+    task_id: task.id,
+    claim_id: claimed.task.claim.id,
+    to: "me",
+    prompt: "Renew for 1 year ($18) or 5 years ($75)?",
+    options: [
+      { label: "1 year", description: "$18" },
+      { label: "5 years", description: "$75, saves $15", recommended: true },
+    ],
+  });
+  expect(asked.task.next_actor).toEqual({ kind: "user", user: "alex" });
+  expect(asked.task.question.return_to).toEqual({ kind: "agent", agent: "claude" });
+
+  const { cursor } = await claude.call("get_changes", { after: "latest" });
+  await alex.post(`/api/tasks/${task.id}/answer`, { answer: "5 years" });
+
+  const waited = await claude.call("wait_for_events", {
+    watch: ["tuit://inbox"],
+    after: cursor,
+    wait_seconds: 1,
+  });
+  expect(waited.changes.some((c: { task: { id: string } }) => c.task.id === task.id)).toBe(true);
+
+  const resumed = await claude.call("claim_next", {});
+  expect(resumed.task.id).toBe(task.id);
+  expect(resumed.task.next_action).toBe("Decided: 5 years");
+  const detail = await claude.call("get_task", { task_id: task.id });
+  expect(detail.activity.at(-1)).toMatchObject({
+    kind: "decision",
+    body: expect.stringContaining("A: 5 years"),
+  });
+});
+
 test("the second agent hands the task back to the human with its result", async () => {
   const { task } = await alex.post("/api/tasks", {
     title: "Organise Milo's dental cleaning",

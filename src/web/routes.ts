@@ -12,7 +12,7 @@ import { visibleSql } from "../domain/tasks.ts";
 import { type Principal, PriorityInput, splitAreaTag, type Task } from "../domain/types.ts";
 import type { Explanation } from "../domain/views.ts";
 import { CATEGORIES, defaultRules } from "../notify/rules.ts";
-import { momentEditText, QUIET_KINDS, whenText } from "./format.ts";
+import { actorText, momentEditText, QUIET_KINDS, whenText } from "./format.ts";
 import { type Flash, MANIFEST } from "./layout.ts";
 import { liveStream } from "./live.ts";
 import { taskIdCandidates } from "./markdown.ts";
@@ -439,6 +439,51 @@ export function webRoutes(app: App): Hono<AuthEnv> {
         state: "open",
         expected_revision: revision(form),
       });
+    }),
+  );
+  r.post(
+    "/tasks/:id/question",
+    action(async (c, p, form) => {
+      const id = c.req.param("id") as string;
+      let to = form.to ?? "";
+      if (to === "agent") {
+        const agent = (form.agent ?? "").trim();
+        if (!agent) throw new ValidationError("Which agent? Type its name.");
+        to = `agent:${agent}`;
+      }
+      const options = (form.options ?? "")
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (options.length < 2) {
+        throw new ValidationError("List at least two options, one per line.");
+      }
+      const updated = await tasks.askQuestion(p, id, {
+        to,
+        prompt: form.prompt ?? "",
+        options,
+        note: form.note?.trim() || undefined,
+        expected_revision: revision(form),
+      });
+      const users = await tasks.users();
+      flash(c, `Asked ${actorText(updated.next_actor, users, p)}`);
+      return undefined;
+    }),
+  );
+  r.post(
+    "/tasks/:id/answer",
+    action(async (c, p, form) => {
+      const id = c.req.param("id") as string;
+      const answer = (form.answer ?? "").trim();
+      const updated = await tasks.answerQuestion(p, id, {
+        answer,
+        note: form.note?.trim() || undefined,
+        expected_revision: revision(form),
+      });
+      const users = await tasks.users();
+      const backToActor = actorText(updated.next_actor, users, p);
+      flash(c, `Answered "${answer}" · sent to ${backToActor}`);
+      return undefined;
     }),
   );
   r.post(

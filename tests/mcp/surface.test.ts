@@ -58,6 +58,8 @@ test("the tool surface is small and task-oriented", async () => {
 
   expect(tools.map((t) => t.name).sort()).toEqual(
     [
+      "answer_question",
+      "ask_question",
       "attach_link",
       "checkpoint",
       "claim_next",
@@ -126,6 +128,9 @@ test("brief and note fields tell agents they are Markdown and how to collapse lo
     ["checkpoint", "note"],
     ["hand_off", "brief"],
     ["hand_off", "note"],
+    ["ask_question", "brief"],
+    ["ask_question", "note"],
+    ["answer_question", "note"],
     ["complete_task", "note"],
     ["skip_routine", "note"],
     ["merge_task", "note"],

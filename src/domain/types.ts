@@ -66,6 +66,21 @@ export interface Attachment {
   added_by: { user: string | null; agent: string | null };
 }
 
+export interface QuestionOption {
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+/** A pending bounded question on a task. Answering records a decision and hands it back. */
+export interface Question {
+  prompt: string;
+  options: QuestionOption[];
+  return_to: Actor;
+  asked_at: string;
+  asked_by: { user: string | null; agent: string | null };
+}
+
 export interface Task {
   id: string;
   /** Capture order; a stable tie-breaker when timestamps are equal. */
@@ -106,6 +121,7 @@ export interface Task {
   prefers: string[];
   recurrence: Recurrence | null;
   attachments: Attachment[];
+  question: Question | null;
   last_done_at: string | null;
   last_skip_at: string | null;
   claim: {
@@ -192,6 +208,7 @@ export function taskFromRow(r: any): Task {
     prefers: r.prefers,
     recurrence: r.recurrence,
     attachments: r.attachments,
+    question: r.question ?? null,
     last_done_at: iso(r.last_done_at),
     last_skip_at: iso(r.last_skip_at),
     claim: r.claim_id
@@ -331,6 +348,7 @@ export const TaskFieldsInput = z
     requires: z.array(z.string().min(1).max(50)).max(20),
     prefers: z.array(z.string().min(1).max(50)).max(20),
     recurrence: nullable(RecurrenceInput),
+    question: z.null().optional(),
   })
   .partial()
   .strict();
@@ -425,6 +443,71 @@ export const CheckpointInput = z
 export type CheckpointInput = z.infer<typeof CheckpointInput>;
 
 export const MAX_ATTACHMENTS = 50;
+export const MIN_QUESTION_OPTIONS = 2;
+export const MAX_QUESTION_OPTIONS = 6;
+
+export const QuestionOptionInput = z.union([
+  z.string().min(1).max(120),
+  z
+    .object({
+      label: z.string().min(1).max(120),
+      description: z.string().max(300).optional(),
+      recommended: z.boolean().optional(),
+    })
+    .strict(),
+]);
+
+export function normalizeQuestionOptions(
+  raw: z.infer<typeof QuestionOptionInput>[],
+): QuestionOption[] {
+  const seen = new Set<string>();
+  const out: QuestionOption[] = [];
+  for (const item of raw) {
+    const label = (typeof item === "string" ? item : item.label).trim();
+    if (!label) throw new ValidationError("Each option needs a non-empty label");
+    const key = label.toLowerCase();
+    if (seen.has(key)) throw new ValidationError(`Duplicate option "${label}"`);
+    seen.add(key);
+    if (typeof item === "string") {
+      out.push({ label });
+    } else {
+      const desc = item.description?.trim();
+      out.push({
+        label,
+        ...(desc ? { description: desc } : {}),
+        ...(item.recommended ? { recommended: true } : {}),
+      });
+    }
+  }
+  return out;
+}
+
+export const AskQuestionInput = z
+  .object({
+    to: ActorInput,
+    prompt: z.string().min(1).max(500),
+    options: z.array(QuestionOptionInput).min(MIN_QUESTION_OPTIONS).max(MAX_QUESTION_OPTIONS),
+    return_to: ActorInput.optional(),
+    note: z.string().max(20_000).optional().describe(NOTE_DESCRIPTION),
+    brief: z.string().max(20_000).optional().describe(BRIEF_DESCRIPTION),
+    next_action: z.string().max(2000).optional(),
+    expected_revision: z.number().int().optional(),
+    claim_id: ClaimIdInput,
+    idempotency_key: z.string().max(200).optional(),
+  })
+  .strict();
+export type AskQuestionInput = z.infer<typeof AskQuestionInput>;
+
+export const AnswerQuestionInput = z
+  .object({
+    answer: z.string().min(1).max(2000),
+    note: z.string().max(20_000).optional().describe(NOTE_DESCRIPTION),
+    expected_revision: z.number().int().optional(),
+    claim_id: ClaimIdInput,
+    idempotency_key: z.string().max(200).optional(),
+  })
+  .strict();
+export type AnswerQuestionInput = z.infer<typeof AnswerQuestionInput>;
 
 export const ATTACH_URL_DESCRIPTION =
   "An http(s) link to the file, e.g. a Google Drive share link. Tuit keeps only the link: upload the file with your own tools first. Anyone who can see the task sees the link, but opening it depends on the file's own sharing settings.";

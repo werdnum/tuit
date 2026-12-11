@@ -19,7 +19,11 @@ final class OfflineStore {
 
         var label: String {
             let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
-            return json?["title"] as? String ?? json?["note"] as? String ?? "\(method) \(path)"
+            return json?["title"] as? String
+                ?? json?["prompt"] as? String
+                ?? json?["answer"] as? String
+                ?? json?["note"] as? String
+                ?? "\(method) \(path)"
         }
     }
     private struct State: Codable {
@@ -140,7 +144,7 @@ final class OfflineStore {
             guard !needle.isEmpty else { return true }
             let detail = self.state.snapshots[Self.key("/tasks/" + task.id)]
                 .flatMap { try? API.decoder.decode(TaskView.self, from: $0.data) }
-            let haystack = [task.title, task.brief, task.nextAction, task.waiting?.for ?? ""]
+            let haystack = [task.title, task.brief, task.nextAction, task.waiting?.for ?? "", task.question?.prompt ?? ""]
                 + (detail?.activity?.map(\.body) ?? [])
             return haystack.contains { $0.lowercased().contains(needle) }
         }
