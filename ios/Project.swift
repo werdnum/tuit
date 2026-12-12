@@ -1,8 +1,9 @@
 import ProjectDescription
 
 let team = "H7NBC2S52X"
-/// The household's server. Browser sign-in only works for a host listed in the app's associated
-/// domains, whose apple-app-site-association names this app (TUIT_IOS_APP_IDS on the server).
+/// The household's server. Browser sign-in and Universal Links only work for a host listed in
+/// the app's associated domains, whose apple-app-site-association names this app
+/// (TUIT_IOS_APP_IDS on the server).
 let host = "tuit.andrewgarrett.dev"
 /// The app signs in here as a public PKCE client; the gateway checks its tokens on /api.
 let issuer = "https://id.andrewgarrett.dev/realms/master"

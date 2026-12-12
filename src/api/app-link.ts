@@ -10,16 +10,32 @@ import type { AuthEnv } from "./auth.ts";
  */
 export const APP_CALLBACK_PATH = "/.well-known/app-auth-callback";
 
-/** Apple's side of the app's sign-in callback. Tuit itself issues nothing here. */
+/**
+ * Universal Link path rules served in apple-app-site-association, evaluated in order by iOS.
+ * Claim only routes the iOS app renders natively (plus its OIDC callback); web-only pages
+ * like /settings, /queues, /feed, /tasks/:id/inspect and web sign-in/OAuth stay in Safari.
+ */
+export const APP_LINK_COMPONENTS = [
+  { "/": APP_CALLBACK_PATH },
+  { "/": "/tasks/*/?*", exclude: true },
+  { "/": "/tasks/*" },
+  { "/": "/tasks" },
+  { "/": "/search" },
+  { "/": "/search/" },
+  { "/": "/" },
+  { "/": "" },
+] as const;
+
+/** Apple's side of Universal Links: sign-in callback and opening Tuit links in the iOS app. */
 export function appLinkRoutes(app: App): Hono<AuthEnv> {
   const apps = app.config.iosAppIds;
   const r = new Hono<AuthEnv>();
 
-  // Apple fetches this (through its CDN) to learn which apps may receive the callback link.
+  // Apple fetches this (through its CDN) to learn which apps handle links on this host.
   r.get("/.well-known/apple-app-site-association", (c) => {
     if (apps.length === 0) return c.json({ error: "not_found", message: "No iOS app" }, 404);
     return c.json({
-      applinks: { details: [{ appIDs: apps, components: [{ "/": APP_CALLBACK_PATH }] }] },
+      applinks: { details: [{ appIDs: apps, components: APP_LINK_COMPONENTS }] },
       webcredentials: { apps },
     });
   });

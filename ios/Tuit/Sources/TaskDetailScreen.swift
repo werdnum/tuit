@@ -46,7 +46,7 @@ struct TaskDetailScreen: View {
             }
         }
         .errorBanner($error)
-        .task { await load() }
+        .task(id: taskId) { await load() }
         .refreshable { await load() }
         .onChange(of: session.changeTick) { Task { await load() } }
         .sheet(item: $sheet) { which in
@@ -476,11 +476,16 @@ struct TaskDetailScreen: View {
 
     private func load() async {
         guard let api = session.api else { return }
+        if view?.task.id != taskId {
+            view = nil
+            error = nil
+        }
         if let data = session.offlineStore?.cached("/tasks/\(taskId)") {
             view = try? API.decoder.decode(TaskView.self, from: data)
         }
         do {
             view = try await api.get("/tasks/\(taskId)")
+            error = nil
         } catch {
             self.error = session.handle(error)
         }

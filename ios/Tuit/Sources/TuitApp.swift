@@ -1,6 +1,104 @@
 import Observation
 import SwiftUI
 
+/// Targets the iOS app can navigate to from `tuit://` deep links or `https://<server>/...`
+/// Universal Links. Web-only routes (settings, queues, feed, task inspect, login/OAuth) return nil.
+enum DeepLink: Equatable, Sendable {
+    case now(area: String?)
+    case capture(area: String?)
+    case tasks(area: String?, state: BrowseState?, query: String)
+    case task(String)
+
+    static func parse(_ url: URL, serverURL: String) -> DeepLink? {
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              let scheme = comps.scheme?.lowercased() else { return nil }
+        let queryItems = comps.queryItems ?? []
+        let queryValue: (String) -> String? = { name in
+            queryItems.first(where: { $0.name == name })?.value
+        }
+        let area = queryValue("area").flatMap { raw -> String? in
+            let normalized = normalizeAreaFilter(raw)
+            return normalized.isEmpty ? nil : normalized
+        }
+        let state = queryValue("state").flatMap {
+            BrowseState(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+        let query = queryValue("q")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        if scheme == "tuit" {
+            let host = comps.host?.lowercased()
+            guard let segments = Self.decodedSegments(comps.percentEncodedPath) else { return nil }
+            switch host {
+            case "tasks":
+                if segments.isEmpty {
+                    return .tasks(area: area, state: state, query: query)
+                }
+                if segments.count == 1, Self.isSafeTaskID(segments[0]) {
+                    return .task(segments[0])
+                }
+                return nil
+            case "now":
+                return segments.isEmpty ? .now(area: area) : nil
+            case "capture":
+                return segments.isEmpty ? .capture(area: area) : nil
+            default:
+                return nil
+            }
+        }
+
+        guard scheme == "https" || scheme == "http",
+              let server = URLComponents(string: serverURL),
+              let serverScheme = server.scheme?.lowercased(),
+              serverScheme == scheme,
+              let urlHost = comps.host?.lowercased(),
+              let serverHost = server.host?.lowercased(),
+              urlHost == serverHost,
+              Self.effectivePort(comps, scheme: scheme) == Self.effectivePort(server, scheme: serverScheme),
+              let serverSegments = Self.decodedSegments(server.percentEncodedPath),
+              let urlSegments = Self.decodedSegments(comps.percentEncodedPath),
+              urlSegments.count >= serverSegments.count,
+              Array(urlSegments.prefix(serverSegments.count)) == serverSegments
+        else { return nil }
+
+        let path = Array(urlSegments.dropFirst(serverSegments.count))
+        switch path.count {
+        case 0:
+            return .now(area: area)
+        case 1:
+            switch path[0] {
+            case "tasks", "search":
+                return .tasks(area: area, state: state, query: query)
+            default:
+                return nil
+            }
+        case 2:
+            if path[0] == "tasks", Self.isSafeTaskID(path[1]) {
+                return .task(path[1])
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    private static func decodedSegments(_ percentEncodedPath: String) -> [String]? {
+        var result: [String] = []
+        for raw in percentEncodedPath.split(separator: "/", omittingEmptySubsequences: true) {
+            guard let decoded = String(raw).removingPercentEncoding else { return nil }
+            result.append(decoded)
+        }
+        return result
+    }
+
+    private static func isSafeTaskID(_ id: String) -> Bool {
+        !id.isEmpty && id != "." && id != ".." && !id.contains("/")
+    }
+
+    private static func effectivePort(_ comps: URLComponents, scheme: String) -> Int {
+        comps.port ?? (scheme == "https" ? 443 : 80)
+    }
+}
+
 /// Shared tab and Tasks browse navigation state, so narrowed Now and task area badges
 /// can jump straight to Tasks filtered to an area.
 @Observable
@@ -38,16 +136,50 @@ final class AppNavigation {
         captureFocusTick += 1
     }
 
-    func browseTasks(area: String?) {
+    func browseTasks(area: String?, state: BrowseState? = nil, query: String = "") {
         tasksArea = area.flatMap { raw -> String? in
             let normalized = normalizeAreaFilter(raw)
             return normalized.isEmpty ? nil : normalized
         }
-        tasksExplicitState = nil
-        tasksQuery = ""
+        tasksExplicitState = state
+        tasksQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         tasksPath = []
         tasksBrowseTick += 1
         tab = "tasks"
+    }
+
+    func openTask(_ id: String, pushInCurrentTab: Bool = false) {
+        if pushInCurrentTab {
+            if tab == "tasks" {
+                if tasksPath.last != id { tasksPath.append(id) }
+            } else {
+                tab = "now"
+                if nowPath.last != id { nowPath.append(id) }
+            }
+        } else {
+            tab = "now"
+            nowPath = [id]
+        }
+    }
+
+    @discardableResult
+    func open(url: URL, serverURL: String, pushInCurrentTab: Bool = false) -> Bool {
+        guard let link = DeepLink.parse(url, serverURL: serverURL) else { return false }
+        apply(link, pushInCurrentTab: pushInCurrentTab)
+        return true
+    }
+
+    func apply(_ link: DeepLink, pushInCurrentTab: Bool = false) {
+        switch link {
+        case .now(let area):
+            openNow(area: area)
+        case .capture(let area):
+            openCapture(area: area)
+        case .tasks(let area, let state, let query):
+            browseTasks(area: area, state: state, query: query)
+        case .task(let id):
+            openTask(id, pushInCurrentTab: pushInCurrentTab)
+        }
     }
 }
 
@@ -72,70 +204,74 @@ struct RootView: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.scenePhase) private var phase
     @State private var push = PushRegistration.shared
+    @State private var pendingURL: URL?
+
+    private var inAppOpenURL: OpenURLAction {
+        OpenURLAction { url in
+            navigation.open(url: url, serverURL: session.serverURL, pushInCurrentTab: true)
+                ? .handled
+                : .systemAction
+        }
+    }
 
     var body: some View {
         @Bindable var navigation = navigation
-        if session.isSignedIn {
-            TabView(selection: $navigation.tab) {
-                NavigationStack(path: $navigation.nowPath) { NowScreen() }
-                    .tabItem { Label("Now", systemImage: "sun.max") }
-                    .tag("now")
-                NavigationStack(path: $navigation.tasksPath) { TasksScreen() }
-                    .tabItem { Label("Tasks", systemImage: "list.bullet") }
-                    .tag("tasks")
-                NavigationStack { SettingsScreen() }
-                    .tabItem { Label("Settings", systemImage: "gearshape") }
-                    .tag("settings")
-            }
-            // tuit://tasks/<id> opens a task; tuit://tasks?area=<area> browses that area;
-            // tuit://now[?area=<area>] opens Now; tuit://capture[?area=<area>] focuses capture.
-            .onOpenURL { url in
-                let queryArea = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                    .queryItems?.first(where: { $0.name == "area" })?.value
-                switch url.host() {
-                case "tasks":
-                    if let id = url.pathComponents.dropFirst().first, !id.isEmpty {
-                        navigation.tab = "now"
-                        navigation.nowPath = [id]
-                    } else if let area = queryArea, !area.isEmpty {
-                        navigation.browseTasks(area: area)
+        Group {
+            if session.isSignedIn {
+                TabView(selection: $navigation.tab) {
+                    NavigationStack(path: $navigation.nowPath) { NowScreen() }
+                        .environment(\.openURL, inAppOpenURL)
+                        .tabItem { Label("Now", systemImage: "sun.max") }
+                        .tag("now")
+                    NavigationStack(path: $navigation.tasksPath) { TasksScreen() }
+                        .environment(\.openURL, inAppOpenURL)
+                        .tabItem { Label("Tasks", systemImage: "list.bullet") }
+                        .tag("tasks")
+                    NavigationStack { SettingsScreen() }
+                        .tabItem { Label("Settings", systemImage: "gearshape") }
+                        .tag("settings")
+                }
+                // A tapped notification opens its task.
+                .onChange(of: push.openTask, initial: true) { _, id in
+                    guard let id else { return }
+                    push.openTask = nil
+                    navigation.openTask(id)
+                }
+                .task {
+                    push.api = { [session] in session.api }
+                    WatchSync.shared.apiProvider = { [session] in session.api }
+                    WatchSync.shared.serverURLProvider = { [session] in session.serverURL }
+                    WatchSync.shared.timezoneProvider = { [session] in session.me?.timezone }
+                    WatchSync.shared.onRemoteMutation = { [session] in session.bumpChangeTick() }
+                    WatchSync.shared.activate()
+                    await push.refresh()
+                }
+                // Live updates only while on screen; returning to the app catches up at once.
+                .task(id: phase) {
+                    if phase == .background {
+                        WatchSync.scheduleBackgroundRefresh()
+                        return
                     }
-                case "now":
-                    navigation.openNow(area: queryArea)
-                case "capture":
-                    navigation.openCapture(area: queryArea)
-                default:
-                    break
+                    guard phase == .active else { return }
+                    await session.refreshMe()
+                    await session.watchChanges()
                 }
+            } else {
+                SignInView()
             }
-            // A tapped notification opens its task.
-            .onChange(of: push.openTask, initial: true) { _, id in
-                guard let id else { return }
-                push.openTask = nil
-                navigation.tab = "now"
-                navigation.nowPath = [id]
+        }
+        // Handles both tuit:// links and https://<host>/... Universal Links.
+        .onOpenURL { url in
+            if session.isSignedIn {
+                navigation.open(url: url, serverURL: session.serverURL)
+            } else if url.path != Session.callbackPath {
+                pendingURL = url
             }
-            .task {
-                push.api = { [session] in session.api }
-                WatchSync.shared.apiProvider = { [session] in session.api }
-                WatchSync.shared.serverURLProvider = { [session] in session.serverURL }
-                WatchSync.shared.timezoneProvider = { [session] in session.me?.timezone }
-                WatchSync.shared.onRemoteMutation = { [session] in session.bumpChangeTick() }
-                WatchSync.shared.activate()
-                await push.refresh()
-            }
-            // Live updates only while on screen; returning to the app catches up at once.
-            .task(id: phase) {
-                if phase == .background {
-                    WatchSync.scheduleBackgroundRefresh()
-                    return
-                }
-                guard phase == .active else { return }
-                await session.refreshMe()
-                await session.watchChanges()
-            }
-        } else {
-            SignInView()
+        }
+        .onChange(of: session.isSignedIn) { _, signedIn in
+            guard signedIn, let url = pendingURL else { return }
+            pendingURL = nil
+            navigation.open(url: url, serverURL: session.serverURL)
         }
     }
 }

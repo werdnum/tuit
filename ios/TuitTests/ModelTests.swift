@@ -177,6 +177,114 @@ let taskJSON = #"""
     #expect(nav.tasksBrowseTick == beforeTick + 1)
 }
 
+@Test func deepLinkParsesUniversalLinksForSignedInServer() throws {
+    let server = "https://tuit.andrewgarrett.dev"
+    let parse: (String) throws -> DeepLink? = { raw in
+        DeepLink.parse(try #require(URL(string: raw)), serverURL: server)
+    }
+
+    #expect(try parse("https://tuit.andrewgarrett.dev") == .now(area: nil))
+    #expect(try parse("https://tuit.andrewgarrett.dev/") == .now(area: nil))
+    #expect(try parse("https://TUIT.ANDREWGARRETT.DEV/?area=%23Home") == .now(area: "home"))
+    #expect(try parse("https://tuit.andrewgarrett.dev/tasks/mygvj5ep") == .task("mygvj5ep"))
+    #expect(try parse("https://tuit.andrewgarrett.dev/tasks/mygvj5ep/?all=1#history") == .task("mygvj5ep"))
+    #expect(try parse("https://tuit.andrewgarrett.dev/tasks") == .tasks(area: nil, state: nil, query: ""))
+    #expect(try parse("https://tuit.andrewgarrett.dev/tasks/") == .tasks(area: nil, state: nil, query: ""))
+    #expect(
+        try parse("https://tuit.andrewgarrett.dev/tasks?area=Home&state=waiting&q=vet")
+            == .tasks(area: "home", state: .waiting, query: "vet")
+    )
+    #expect(
+        try parse("https://tuit.andrewgarrett.dev/search?q=Milo&state=closed")
+            == .tasks(area: nil, state: .closed, query: "Milo")
+    )
+
+    // Web-only routes, auth callback, wrong host/scheme/port stay nil so Safari handles them.
+    #expect(try parse("https://tuit.andrewgarrett.dev/tasks/mygvj5ep/inspect") == nil)
+    #expect(try parse("https://tuit.andrewgarrett.dev/settings") == nil)
+    #expect(try parse("https://tuit.andrewgarrett.dev/settings/notifications") == nil)
+    #expect(try parse("https://tuit.andrewgarrett.dev/queues") == nil)
+    #expect(try parse("https://tuit.andrewgarrett.dev/queues/open") == nil)
+    #expect(try parse("https://tuit.andrewgarrett.dev/feed") == nil)
+    #expect(try parse("https://tuit.andrewgarrett.dev/.well-known/app-auth-callback?code=abc") == nil)
+    #expect(try parse("https://other.example.com/tasks/mygvj5ep") == nil)
+    #expect(try parse("http://tuit.andrewgarrett.dev/tasks/mygvj5ep") == nil)
+    #expect(try parse("https://tuit.andrewgarrett.dev:8443/tasks/mygvj5ep") == nil)
+    #expect(try parse("https://tuit.andrewgarrett.dev/tasks/foo%2Fbar") == nil)
+
+    // Subpath-hosted dev server.
+    #expect(
+        DeepLink.parse(
+            try #require(URL(string: "http://localhost:8080/tuit/tasks/mygvj5ep")),
+            serverURL: "http://localhost:8080/tuit/"
+        ) == .task("mygvj5ep")
+    )
+}
+
+@Test func deepLinkParsesCustomSchemeURLs() throws {
+    let server = "https://tuit.andrewgarrett.dev"
+    let parse: (String) throws -> DeepLink? = { raw in
+        DeepLink.parse(try #require(URL(string: raw)), serverURL: server)
+    }
+
+    #expect(try parse("tuit://tasks/mygvj5ep") == .task("mygvj5ep"))
+    #expect(try parse("tuit://tasks?area=home") == .tasks(area: "home", state: nil, query: ""))
+    #expect(try parse("tuit://tasks") == .tasks(area: nil, state: nil, query: ""))
+    #expect(try parse("tuit://now?area=home") == .now(area: "home"))
+    #expect(try parse("tuit://capture?area=home") == .capture(area: "home"))
+    #expect(try parse("tuit://tasks/mygvj5ep/inspect") == nil)
+}
+
+@Test @MainActor func appNavigationOpensUniversalLinksAndPushesInAppLinks() throws {
+    let nav = AppNavigation()
+    let server = "https://tuit.andrewgarrett.dev"
+
+    let openedTask = nav.open(
+        url: try #require(URL(string: "https://tuit.andrewgarrett.dev/tasks/task1")),
+        serverURL: server
+    )
+    #expect(openedTask)
+    #expect(nav.tab == "now")
+    #expect(nav.nowPath == ["task1"])
+
+    let openedTasks = nav.open(
+        url: try #require(URL(string: "https://tuit.andrewgarrett.dev/tasks?area=home&state=waiting&q=vet")),
+        serverURL: server
+    )
+    #expect(openedTasks)
+    #expect(nav.tab == "tasks")
+    #expect(nav.tasksArea == "home")
+    #expect(nav.tasksExplicitState == .waiting)
+    #expect(nav.tasksQuery == "vet")
+
+    // In-app task links push onto the current tab's stack without duplicating the top task.
+    #expect(nav.open(
+        url: try #require(URL(string: "https://tuit.andrewgarrett.dev/tasks/task1")),
+        serverURL: server,
+        pushInCurrentTab: true
+    ))
+    #expect(nav.open(
+        url: try #require(URL(string: "https://tuit.andrewgarrett.dev/tasks/task2")),
+        serverURL: server,
+        pushInCurrentTab: true
+    ))
+    #expect(nav.open(
+        url: try #require(URL(string: "https://tuit.andrewgarrett.dev/tasks/task2")),
+        serverURL: server,
+        pushInCurrentTab: true
+    ))
+    #expect(nav.tab == "tasks")
+    #expect(nav.tasksPath == ["task1", "task2"])
+
+    // Web-only link is not intercepted.
+    #expect(!nav.open(
+        url: try #require(URL(string: "https://tuit.andrewgarrett.dev/settings")),
+        serverURL: server
+    ))
+    #expect(nav.tab == "tasks")
+    #expect(nav.tasksPath == ["task1", "task2"])
+}
+
 @Test func markdownParserHandlesBlocksListsCodeTablesAndDetails() {
     let md = """
     **Status:** Backup failing.
