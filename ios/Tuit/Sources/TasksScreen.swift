@@ -208,10 +208,16 @@ struct StateChips: View {
     let selected: BrowseState
     let onSelect: (BrowseState) -> Void
 
+    private var chips: [BrowseState] {
+        BrowseState.standardChips.contains(selected)
+            ? BrowseState.standardChips
+            : BrowseState.standardChips + [selected]
+    }
+
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(BrowseState.allCases) { state in
+                ForEach(chips) { state in
                     let on = selected == state
                     Button { onSelect(state) } label: {
                         Text(state.label)

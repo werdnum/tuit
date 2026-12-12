@@ -34,9 +34,13 @@ interpret anything itself: urgency, labels, recurrence and visibility all come f
 - **Notifications**: Settings → Notify me on this iPhone. What you're told about (rules, quiet
   hours) is set on the web and applies to every device; tapping a notification opens its task.
   Signing out stops this phone's notifications.
-- Deep links: `tuit://tasks/<id>` opens a task, `tuit://tasks?area=<area>` browses that area,
-  `tuit://now[?area=<area>]` opens Now, and `tuit://capture[?area=<area>]` opens Now and focuses
-  the capture field (the scheme is only for links, never for sign-in).
+- **Universal Links & deep links**: `https://<host>/` (Now, with optional `?area=<area>`),
+  `https://<host>/tasks/<id>` (task detail), and `https://<host>/tasks` or `/search` (with
+  optional `area`, `state`, and `q`) open directly in the app when `TUIT_IOS_APP_IDS` is set on
+  the server; web-only pages (`/settings`, `/queues`, `/feed`, `/tasks/<id>/inspect`) stay in
+  Safari. The `tuit://` scheme also works for widgets and shortcuts (`tuit://tasks/<id>`,
+  `tuit://tasks?area=<area>`, `tuit://now[?area=<area>]`, `tuit://capture[?area=<area>]`, never
+  for sign-in).
 
 | Now | Task detail |
 | :---: | :---: |

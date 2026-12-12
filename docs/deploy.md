@@ -23,7 +23,7 @@
 | `MCP_JWT_ISSUER` | `https://id.example.com/realms/home` | Optional. Remote MCP connectors authenticate with this authorization server instead of Tuit's built-in one (see below). |
 | `MCP_JWT_AUDIENCE` | `tuit-mcp,tuit-api` | Audiences accepted from the issuer, comma-separated. Default `tuit-mcp`. |
 | `MCP_JWT_PERSONAL_CLIENTS` | `tuit-ios` | Optional. Clients whose tokens act as the person themself, not as an agent (the iPhone app). |
-| `TUIT_IOS_APP_IDS` | `H7NBC2S52X.dev.andrewgarrett.tuit` | Optional. `<Team ID>.<bundle id>` of the iPhone app, comma-separated for several. Served in `apple-app-site-association`, so only that app receives the sign-in callback link. |
+| `TUIT_IOS_APP_IDS` | `H7NBC2S52X.dev.andrewgarrett.tuit` | Optional. `<Team ID>.<bundle id>` of the iPhone app, comma-separated for several. Served in `apple-app-site-association`, so the app handles Universal Links (sign-in callback and Tuit web links for Now, Tasks/Search and individual tasks). |
 | `MCP_JWT_JWKS_URI` | `http://keycloak.internal/realms/home/protocol/openid-connect/certs` | Optional. Where to fetch signing keys; defaults to the issuer's discovery document. |
 | `APNS_KEY_ID` | `ABC123DEFG` | Optional. With `APNS_AUTH_KEY`, sends notifications to the iPhone app (see below). The key's id in the Apple Developer account. |
 | `APNS_AUTH_KEY` | `-----BEGIN PRIVATE KEY-----\n...` | The APNs auth key (`.p8`) contents. A secret. Literal `\n`s are accepted. Team and bundle id come from the first `TUIT_IOS_APP_IDS` entry. |
@@ -55,8 +55,9 @@ These paths serve machine clients and do their own authentication:
   claude.ai and ChatGPT. Consent still happens behind the normal sign-in.
 - `/api/*` accepts bearer tokens for the CLI, automations and the iPhone app.
 - `/.well-known/apple-app-site-association` and `/.well-known/app-auth-callback` must be public.
-  The identity provider sends the iPhone app's sign-in code to the second, and Apple fetches the
-  first to learn that only the Tuit app may receive it.
+  Apple fetches the first so the iOS app handles Universal Links (the sign-in callback plus Now,
+  Tasks/Search and `/tasks/:id` links), and the identity provider sends the sign-in code to the
+  second.
 
 If an access proxy blocks these paths, remote connectors can't connect. Header-capable clients
 still can, for example with the proxy's service tokens.
