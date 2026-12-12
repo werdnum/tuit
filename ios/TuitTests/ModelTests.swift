@@ -198,6 +198,18 @@ let taskJSON = #"""
         try parse("https://tuit.andrewgarrett.dev/search?q=Milo&state=closed")
             == .tasks(area: nil, state: .closed, query: "Milo")
     )
+    #expect(
+        try parse("https://tuit.andrewgarrett.dev/tasks?state=done")
+            == .tasks(area: nil, state: .done, query: "")
+    )
+    #expect(
+        try parse("https://tuit.andrewgarrett.dev/tasks?state=expired")
+            == .tasks(area: nil, state: .expired, query: "")
+    )
+    #expect(
+        try parse("https://tuit.andrewgarrett.dev/tasks?state=shelved")
+            == .tasks(area: nil, state: .shelved, query: "")
+    )
 
     // Web-only routes, auth callback, wrong host/scheme/port stay nil so Safari handles them.
     #expect(try parse("https://tuit.andrewgarrett.dev/tasks/mygvj5ep/inspect") == nil)

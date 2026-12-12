@@ -182,7 +182,11 @@ nonisolated func areaDisplayName(_ area: String) -> String {
 }
 
 enum BrowseState: String, CaseIterable, Identifiable, Codable, Hashable {
-    case active, open, waiting, closed, all
+    case active, open, waiting, closed, done, expired, shelved, all
+
+    /// Standard filter chips shown on Tasks; closed sub-states (`done`, `expired`, `shelved`)
+    /// are appended only when selected (e.g. via a web link), matching `tasksPage` on the web.
+    static let standardChips: [BrowseState] = [.active, .open, .waiting, .closed, .all]
 
     var id: String { rawValue }
 
@@ -192,6 +196,9 @@ enum BrowseState: String, CaseIterable, Identifiable, Codable, Hashable {
         case .open: "Open"
         case .waiting: "Waiting"
         case .closed: "Closed"
+        case .done: "Done"
+        case .expired: "Expired"
+        case .shelved: "Shelved"
         case .all: "All"
         }
     }
