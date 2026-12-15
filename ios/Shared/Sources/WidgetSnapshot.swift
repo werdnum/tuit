@@ -19,6 +19,35 @@ nonisolated struct WidgetNowRow: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// A single page sliced from a widget's deduplicated Now rows.
+nonisolated struct WidgetRowPage: Hashable, Sendable {
+    let rows: [WidgetNowRow]
+    let pageIndex: Int
+    let pageCount: Int
+    let totalRows: Int
+    let startIndex: Int
+
+    var endIndex: Int { startIndex + rows.count }
+    var canGoPrevious: Bool { pageIndex > 0 }
+    var canGoNext: Bool { pageIndex + 1 < pageCount }
+    var isPaginated: Bool { pageCount > 1 }
+}
+
+/// Home Screen widget families that track independent scroll/page offsets.
+nonisolated enum WidgetPageFamily: String, CaseIterable, Codable, Hashable, Sendable {
+    case small
+    case medium
+    case large
+
+    var pageSize: Int {
+        switch self {
+        case .small: 3
+        case .medium: 3
+        case .large: 6
+        }
+    }
+}
+
 /// Snapshot of Tuit Now shared with iOS widgets and synced to Apple Watch.
 /// All ranking, urgency and labels come verbatim from the server's `NowView`.
 nonisolated struct WidgetNowSnapshot: Codable, Hashable, Sendable {
@@ -131,15 +160,14 @@ nonisolated struct WidgetNowSnapshot: Codable, Hashable, Sendable {
         return rows
     }
 
-    /// Rows for list-style widgets. Includes completed plan items when `includeDonePlan` is true
-    /// and appends `also` items if space remains.
-    func displayRows(limit: Int, includeDonePlan: Bool = false, includeAlso: Bool = true) -> [WidgetNowRow] {
-        guard let now, limit > 0 else { return [] }
+    /// All deduplicated rows for list-style widgets in display order.
+    func allDisplayRows(includeDonePlan: Bool = false, includeAlso: Bool = true) -> [WidgetNowRow] {
+        guard let now else { return [] }
         var seen = Set<String>()
         var rows: [WidgetNowRow] = []
 
         func append(_ row: WidgetNowRow) {
-            guard rows.count < limit, seen.insert(row.id).inserted else { return }
+            guard seen.insert(row.id).inserted else { return }
             rows.append(row)
         }
 
@@ -165,6 +193,37 @@ nonisolated struct WidgetNowSnapshot: Codable, Hashable, Sendable {
             }
         }
         return rows
+    }
+
+    /// Rows for list-style widgets. Includes completed plan items when `includeDonePlan` is true
+    /// and appends `also` items if space remains.
+    func displayRows(limit: Int, includeDonePlan: Bool = false, includeAlso: Bool = true) -> [WidgetNowRow] {
+        guard limit > 0 else { return [] }
+        return Array(allDisplayRows(includeDonePlan: includeDonePlan, includeAlso: includeAlso).prefix(limit))
+    }
+
+    /// One page of rows for a scrollable Home Screen widget, clamping out-of-range page indices.
+    func displayPage(
+        index: Int,
+        pageSize: Int,
+        includeDonePlan: Bool = false,
+        includeAlso: Bool = true
+    ) -> WidgetRowPage {
+        let all = allDisplayRows(includeDonePlan: includeDonePlan, includeAlso: includeAlso)
+        guard !all.isEmpty, pageSize > 0 else {
+            return WidgetRowPage(rows: [], pageIndex: 0, pageCount: 0, totalRows: 0, startIndex: 0)
+        }
+        let pageCount = (all.count + pageSize - 1) / pageSize
+        let clamped = min(max(0, index), pageCount - 1)
+        let start = clamped * pageSize
+        let end = min(all.count, start + pageSize)
+        return WidgetRowPage(
+            rows: Array(all[start..<end]),
+            pageIndex: clamped,
+            pageCount: pageCount,
+            totalRows: all.count,
+            startIndex: start
+        )
     }
 
     /// Total count of remaining items on Now for compact badges and complications.
@@ -499,6 +558,81 @@ nonisolated struct WidgetSnapshotStore: Sendable {
     /// All known areas from the default unfiltered Now snapshot, for widget configuration pickers.
     func knownAreas() -> [String] {
         load(area: nil)?.areas ?? []
+    }
+}
+
+/// Persists per-widget scroll page indices in the shared App Group so interactive scroll
+/// buttons work across timeline reloads without waiting on a network roundtrip.
+nonisolated struct WidgetPageStore: Sendable {
+    let suiteName: String?
+
+    static let shared = WidgetPageStore(suiteName: TuitGroup.identifier)
+
+    private static let pagePrefix = "tuit_widget_page_index_"
+    private static let turnPrefix = "tuit_widget_page_turn_"
+
+    private var defaults: UserDefaults {
+        suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
+
+    private static func suffix(area: String?, family: WidgetPageFamily) -> String {
+        let areaPart: String
+        if let area, !area.isEmpty {
+            let safe = normalizeAreaFilter(area)
+                .replacingOccurrences(of: "[^a-z0-9_-]", with: "_", options: .regularExpression)
+            areaPart = "area_\(safe)"
+        } else {
+            areaPart = "all"
+        }
+        return "\(family.rawValue)_\(areaPart)"
+    }
+
+    private func pageKey(area: String?, family: WidgetPageFamily) -> String {
+        Self.pagePrefix + Self.suffix(area: area, family: family)
+    }
+
+    private func turnKey(area: String?, family: WidgetPageFamily) -> String {
+        Self.turnPrefix + Self.suffix(area: area, family: family)
+    }
+
+    func page(area: String?, family: WidgetPageFamily) -> Int {
+        max(0, defaults.integer(forKey: pageKey(area: area, family: family)))
+    }
+
+    func setPage(_ page: Int, area: String?, family: WidgetPageFamily, now: Date = .now) {
+        defaults.set(max(0, page), forKey: pageKey(area: area, family: family))
+        defaults.set(now.timeIntervalSince1970, forKey: turnKey(area: area, family: family))
+    }
+
+    /// True right after the user tapped a scroll button so the widget can re-render from its
+    /// cached snapshot immediately instead of stalling on a network refresh.
+    func shouldUseCachedSnapshot(
+        area: String?,
+        family: WidgetPageFamily,
+        snapshotSavedAt: Date,
+        now: Date = .now,
+        window: TimeInterval = 15
+    ) -> Bool {
+        guard let turnedAt = defaults.object(forKey: turnKey(area: area, family: family)) as? Double else {
+            return false
+        }
+        let turnDate = Date(timeIntervalSince1970: turnedAt)
+        let age = now.timeIntervalSince(turnDate)
+        return age >= -1 && age <= window && turnDate >= snapshotSavedAt
+    }
+
+    func clearPendingPageTurn(area: String?) {
+        for family in WidgetPageFamily.allCases {
+            defaults.removeObject(forKey: turnKey(area: area, family: family))
+        }
+    }
+
+    func clearAll() {
+        let d = defaults
+        for key in d.dictionaryRepresentation().keys
+            where key.hasPrefix(Self.pagePrefix) || key.hasPrefix(Self.turnPrefix) {
+            d.removeObject(forKey: key)
+        }
     }
 }
 

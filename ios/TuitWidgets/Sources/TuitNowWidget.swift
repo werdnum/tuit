@@ -6,33 +6,64 @@ nonisolated struct TuitNowEntry: TimelineEntry, Sendable {
     let date: Date
     let snapshot: WidgetNowSnapshot
     let isOfflineFallback: Bool
+    let pageIndex: Int
+}
+
+private extension WidgetPageFamily {
+    nonisolated init?(widgetFamily: WidgetFamily) {
+        switch widgetFamily {
+        case .systemSmall: self = .small
+        case .systemMedium: self = .medium
+        case .systemLarge: self = .large
+        default: return nil
+        }
+    }
 }
 
 nonisolated struct TuitNowProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> TuitNowEntry {
-        TuitNowEntry(date: .now, snapshot: .placeholder, isOfflineFallback: false)
+        TuitNowEntry(date: .now, snapshot: .placeholder, isOfflineFallback: false, pageIndex: 0)
     }
 
     func snapshot(for configuration: SelectNowAreaIntent, in context: Context) async -> TuitNowEntry {
         if context.isPreview {
-            return TuitNowEntry(date: .now, snapshot: .placeholder, isOfflineFallback: false)
+            return TuitNowEntry(date: .now, snapshot: .placeholder, isOfflineFallback: false, pageIndex: 0)
         }
         let area = await MainActor.run { configuration.area?.areaFilter }
+        let pageIndex = WidgetPageFamily(widgetFamily: context.family)
+            .map { WidgetPageStore.shared.page(area: area, family: $0) } ?? 0
         if let cached = WidgetSnapshotStore.shared.load(area: area) {
-            return TuitNowEntry(date: .now, snapshot: cached, isOfflineFallback: false)
+            return TuitNowEntry(date: .now, snapshot: cached, isOfflineFallback: false, pageIndex: pageIndex)
         }
-        return await fetchEntry(area: area)
+        return await fetchEntry(area: area, pageIndex: pageIndex)
     }
 
     func timeline(for configuration: SelectNowAreaIntent, in context: Context) async -> Timeline<TuitNowEntry> {
         let area = await MainActor.run { configuration.area?.areaFilter }
-        let entry = await fetchEntry(area: area)
+        let pageFamily = WidgetPageFamily(widgetFamily: context.family)
+        let pageIndex = pageFamily.map { WidgetPageStore.shared.page(area: area, family: $0) } ?? 0
+
+        if let pageFamily,
+           let cached = WidgetSnapshotStore.shared.load(area: area),
+           cached.signedIn,
+           WidgetPageStore.shared.shouldUseCachedSnapshot(
+               area: area,
+               family: pageFamily,
+               snapshotSavedAt: cached.savedAt
+           ) {
+            let entry = TuitNowEntry(date: .now, snapshot: cached, isOfflineFallback: false, pageIndex: pageIndex)
+            let scheduled = cached.nextRefreshDate(from: cached.savedAt)
+            let next = max(entry.date.addingTimeInterval(60), scheduled)
+            return Timeline(entries: [entry], policy: .after(next))
+        }
+
+        let entry = await fetchEntry(area: area, pageIndex: pageIndex)
         let next = entry.snapshot.nextRefreshDate(from: entry.date)
         return Timeline(entries: [entry], policy: .after(next))
     }
 
     @MainActor
-    private func fetchEntry(area: String?) async -> TuitNowEntry {
+    private func fetchEntry(area: String?, pageIndex: Int) async -> TuitNowEntry {
         let cached = WidgetSnapshotStore.shared.load(area: area)
         let defaultCached = area == nil ? cached : WidgetSnapshotStore.shared.load(area: nil)
 
@@ -40,9 +71,9 @@ nonisolated struct TuitNowProvider: AppIntentTimelineProvider {
             // If the main app wrote a signed-in snapshot (e.g. DEBUG env launch without Keychain),
             // honour it; otherwise show the signed-out prompt.
             if let cached, cached.signedIn {
-                return TuitNowEntry(date: .now, snapshot: cached, isOfflineFallback: false)
+                return TuitNowEntry(date: .now, snapshot: cached, isOfflineFallback: false, pageIndex: pageIndex)
             }
-            return TuitNowEntry(date: .now, snapshot: .signedOut(), isOfflineFallback: false)
+            return TuitNowEntry(date: .now, snapshot: .signedOut(), isOfflineFallback: false, pageIndex: 0)
         }
 
         let serverString = TuitGroup.savedServerURL
@@ -52,7 +83,7 @@ nonisolated struct TuitNowProvider: AppIntentTimelineProvider {
 
         guard let serverString, let base = URL(string: serverString) else {
             let fallback = cached ?? .signedOut()
-            return TuitNowEntry(date: .now, snapshot: fallback, isOfflineFallback: true)
+            return TuitNowEntry(date: .now, snapshot: fallback, isOfflineFallback: true, pageIndex: pageIndex)
         }
 
         let api = API(base: base, credentials: credentials, offlineStore: nil)
@@ -65,12 +96,12 @@ nonisolated struct TuitNowProvider: AppIntentTimelineProvider {
                 timezone: cached?.timezone ?? defaultCached?.timezone
             )
             WidgetSnapshotStore.shared.save(snapshot)
-            return TuitNowEntry(date: .now, snapshot: snapshot, isOfflineFallback: false)
+            return TuitNowEntry(date: .now, snapshot: snapshot, isOfflineFallback: false, pageIndex: pageIndex)
         } catch APIError.unauthenticated {
-            return TuitNowEntry(date: .now, snapshot: .signedOut(), isOfflineFallback: false)
+            return TuitNowEntry(date: .now, snapshot: .signedOut(), isOfflineFallback: false, pageIndex: 0)
         } catch {
             if let cached {
-                return TuitNowEntry(date: .now, snapshot: cached, isOfflineFallback: true)
+                return TuitNowEntry(date: .now, snapshot: cached, isOfflineFallback: true, pageIndex: pageIndex)
             }
             let emptySignedIn = WidgetNowSnapshot(
                 signedIn: true,
@@ -81,7 +112,7 @@ nonisolated struct TuitNowProvider: AppIntentTimelineProvider {
                 areas: defaultCached?.areas ?? [],
                 now: nil
             )
-            return TuitNowEntry(date: .now, snapshot: emptySignedIn, isOfflineFallback: true)
+            return TuitNowEntry(date: .now, snapshot: emptySignedIn, isOfflineFallback: true, pageIndex: 0)
         }
     }
 }
@@ -155,7 +186,7 @@ private struct SmallNowView: View {
     private var snapshot: WidgetNowSnapshot { entry.snapshot }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 5) {
                 Image(systemName: headerIcon)
                     .font(.caption.weight(.semibold))
@@ -187,8 +218,13 @@ private struct SmallNowView: View {
                 )
                 Spacer(minLength: 0)
             } else {
-                let rows = snapshot.displayRows(limit: 3, includeDonePlan: false, includeAlso: true)
-                if rows.isEmpty {
+                let page = snapshot.displayPage(
+                    index: entry.pageIndex,
+                    pageSize: WidgetPageFamily.small.pageSize,
+                    includeDonePlan: false,
+                    includeAlso: true
+                )
+                if page.rows.isEmpty {
                     Spacer(minLength: 0)
                     stateMessage(
                         icon: "checkmark.circle.fill",
@@ -197,8 +233,8 @@ private struct SmallNowView: View {
                     )
                     Spacer(minLength: 0)
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(page.rows) { row in
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
                                 Image(systemName: rowIcon(row))
                                     .font(.system(size: 10, weight: .semibold))
@@ -206,8 +242,8 @@ private struct SmallNowView: View {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(row.item.task.title)
                                         .font(.caption.weight(row.section == .urgent ? .semibold : .medium))
-                                        .lineLimit(rows.count == 1 ? 3 : 1)
-                                    if rows.count <= 2 && !row.item.why.isEmpty {
+                                        .lineLimit(page.rows.count == 1 ? 3 : 1)
+                                    if page.rows.count <= 2 && !row.item.why.isEmpty {
                                         Text(row.item.why)
                                             .font(.caption2)
                                             .foregroundStyle(row.item.urgent ? .red : .secondary)
@@ -217,8 +253,9 @@ private struct SmallNowView: View {
                             }
                         }
                     }
+                    .invalidatableContent()
                     Spacer(minLength: 0)
-                    smallFooter(shown: rows.count)
+                    smallFooter(page: page)
                 }
             }
         }
@@ -255,22 +292,39 @@ private struct SmallNowView: View {
     }
 
     @ViewBuilder
-    private func smallFooter(shown: Int) -> some View {
-        let extra = max(0, snapshot.remainingCount - shown)
-        HStack(spacing: 4) {
-            if snapshot.isResting && snapshot.urgentCount > 0 {
-                Text("Resting · urgent only")
-            } else if extra > 0 {
-                Text("+\(extra) more")
-            } else if snapshot.waitingCount > 0 {
-                Text("\(snapshot.waitingCount) waiting")
-            } else if entry.isOfflineFallback {
-                Text("Saved")
+    private func smallFooter(page: WidgetRowPage) -> some View {
+        if page.isPaginated {
+            HStack(spacing: 4) {
+                Text("\(page.pageIndex + 1)/\(page.pageCount)")
+                    .font(.caption2.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                WidgetScrollControls(
+                    area: snapshot.area,
+                    family: .small,
+                    page: page,
+                    compact: true
+                )
             }
+        } else {
+            let moreCount = snapshot.now?.moreCount ?? 0
+            HStack(spacing: 4) {
+                if snapshot.isResting && snapshot.urgentCount > 0 {
+                    Text("Resting · urgent only")
+                } else if moreCount > 0 {
+                    Text("+\(moreCount) more")
+                } else if snapshot.waitingCount > 0 {
+                    Text("\(snapshot.waitingCount) waiting")
+                } else if entry.isOfflineFallback {
+                    Text("Saved")
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
     }
 
     private func stateMessage(icon: String, title: String, subtitle: String) -> some View {
@@ -294,7 +348,7 @@ private struct MediumNowView: View {
     private var snapshot: WidgetNowSnapshot { entry.snapshot }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             WidgetHeaderBar(snapshot: snapshot, isOfflineFallback: entry.isOfflineFallback)
 
             if !snapshot.signedIn {
@@ -324,8 +378,13 @@ private struct MediumNowView: View {
                 )
                 Spacer(minLength: 0)
             } else {
-                let rows = snapshot.displayRows(limit: 4, includeDonePlan: false, includeAlso: true)
-                if rows.isEmpty {
+                let page = snapshot.displayPage(
+                    index: entry.pageIndex,
+                    pageSize: WidgetPageFamily.medium.pageSize,
+                    includeDonePlan: false,
+                    includeAlso: true
+                )
+                if page.rows.isEmpty {
                     Spacer(minLength: 0)
                     EmptyWidgetBody(
                         icon: "checkmark.circle.fill",
@@ -336,27 +395,45 @@ private struct MediumNowView: View {
                     )
                     Spacer(minLength: 0)
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(page.rows) { row in
                             WidgetTaskRowView(row: row, area: snapshot.area, compact: true)
                         }
                     }
+                    .invalidatableContent()
                     Spacer(minLength: 0)
-                    let extra = max(0, snapshot.remainingCount - rows.count)
-                    if extra > 0 || (snapshot.isResting && snapshot.urgentCount > 0) {
-                        HStack {
-                            if snapshot.isResting {
-                                Text("Enough for now · showing urgent")
-                            } else {
-                                Text("+\(extra) more on Now")
-                            }
-                            Spacer()
-                            if snapshot.waitingCount > 0 {
-                                Text("\(snapshot.waitingCount) waiting")
-                            }
+                    if page.isPaginated {
+                        HStack(spacing: 6) {
+                            Text(paginatedFooterLabel(snapshot: snapshot, page: page))
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            WidgetScrollControls(
+                                area: snapshot.area,
+                                family: .medium,
+                                page: page,
+                                compact: false
+                            )
                         }
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    } else {
+                        let moreCount = snapshot.now?.moreCount ?? 0
+                        if moreCount > 0 || (snapshot.isResting && snapshot.urgentCount > 0) {
+                            HStack {
+                                if snapshot.isResting {
+                                    Text("Enough for now · showing urgent")
+                                } else {
+                                    Text("+\(moreCount) more on Now")
+                                }
+                                Spacer()
+                                if snapshot.waitingCount > 0 {
+                                    Text("\(snapshot.waitingCount) waiting")
+                                }
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -370,7 +447,7 @@ private struct LargeNowView: View {
     private var snapshot: WidgetNowSnapshot { entry.snapshot }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             WidgetHeaderBar(snapshot: snapshot, isOfflineFallback: entry.isOfflineFallback)
 
             if !snapshot.signedIn {
@@ -400,8 +477,13 @@ private struct LargeNowView: View {
                 )
                 Spacer(minLength: 0)
             } else {
-                let rows = snapshot.displayRows(limit: 8, includeDonePlan: true, includeAlso: true)
-                if rows.isEmpty {
+                let page = snapshot.displayPage(
+                    index: entry.pageIndex,
+                    pageSize: WidgetPageFamily.large.pageSize,
+                    includeDonePlan: true,
+                    includeAlso: true
+                )
+                if page.rows.isEmpty {
                     Spacer(minLength: 0)
                     EmptyWidgetBody(
                         icon: "checkmark.circle.fill",
@@ -412,9 +494,9 @@ private struct LargeNowView: View {
                     )
                     Spacer(minLength: 0)
                 } else {
-                    VStack(alignment: .leading, spacing: 7) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            if shouldShowSectionHeader(at: index, in: rows) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(page.rows.enumerated()), id: \.element.id) { index, row in
+                            if shouldShowSectionHeader(at: index, in: page.rows) {
                                 Text(sectionTitle(for: row.section))
                                     .font(.caption2.weight(.semibold))
                                     .textCase(.uppercase)
@@ -424,26 +506,41 @@ private struct LargeNowView: View {
                             WidgetTaskRowView(row: row, area: snapshot.area, compact: false)
                         }
                     }
+                    .invalidatableContent()
                     Spacer(minLength: 0)
-                    HStack {
-                        if snapshot.isResting {
-                            Text("Enough for now · urgent only")
-                        } else {
-                            let shownOpen = rows.filter { !$0.done }.count
-                            let extra = max(0, snapshot.remainingCount - shownOpen)
-                            if extra > 0 {
-                                Text("+\(extra) more on Now")
+                    if page.isPaginated {
+                        HStack(spacing: 6) {
+                            Text(paginatedFooterLabel(snapshot: snapshot, page: page))
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            WidgetScrollControls(
+                                area: snapshot.area,
+                                family: .large,
+                                page: page,
+                                compact: false
+                            )
+                        }
+                    } else {
+                        let moreCount = snapshot.now?.moreCount ?? 0
+                        HStack {
+                            if snapshot.isResting {
+                                Text("Enough for now · urgent only")
+                            } else if moreCount > 0 {
+                                Text("+\(moreCount) more on Now")
                             } else if snapshot.totalPlanCount > 0 {
                                 Text("\(snapshot.donePlanCount) of \(snapshot.totalPlanCount) done today")
                             }
+                            Spacer()
+                            if snapshot.waitingCount > 0 {
+                                Text("\(snapshot.waitingCount) waiting")
+                            }
                         }
-                        Spacer()
-                        if snapshot.waitingCount > 0 {
-                            Text("\(snapshot.waitingCount) waiting")
-                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
                 }
             }
         }
@@ -585,6 +682,76 @@ private struct WidgetTaskRowView: View {
         }
         return parts.joined(separator: " · ")
     }
+}
+
+private struct WidgetScrollControls: View {
+    let area: String?
+    let family: WidgetPageFamily
+    let page: WidgetRowPage
+    let compact: Bool
+
+    var body: some View {
+        HStack(spacing: compact ? 4 : 6) {
+            scrollButton(
+                systemImage: "chevron.up",
+                targetPage: page.pageIndex - 1,
+                enabled: page.canGoPrevious,
+                label: "Previous tasks"
+            )
+            scrollButton(
+                systemImage: "chevron.down",
+                targetPage: page.pageIndex + 1,
+                enabled: page.canGoNext,
+                label: "Next tasks"
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func scrollButton(
+        systemImage: String,
+        targetPage: Int,
+        enabled: Bool,
+        label: String
+    ) -> some View {
+        if enabled {
+            Button(intent: PageNowWidgetIntent(area: area, family: family, page: targetPage)) {
+                buttonGlyph(systemImage: systemImage, enabled: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+        } else {
+            buttonGlyph(systemImage: systemImage, enabled: false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func buttonGlyph(systemImage: String, enabled: Bool) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: compact ? 10 : 11, weight: .bold))
+            .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
+            .frame(width: compact ? 22 : 26, height: compact ? 18 : 20)
+            .background(
+                Capsule()
+                    .fill(enabled ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.fill.quaternary))
+            )
+            .contentShape(Rectangle())
+    }
+}
+
+private func paginatedFooterLabel(snapshot: WidgetNowSnapshot, page: WidgetRowPage) -> String {
+    let hasMore = (snapshot.now?.moreCount ?? 0) > 0
+    let first = page.startIndex + 1
+    let last = page.endIndex
+    let span = first == last ? "\(first)" : "\(first)–\(last)"
+    let range = "\(span) of \(page.totalRows)\(hasMore ? "+" : "")"
+    if snapshot.isResting && snapshot.urgentCount > 0 {
+        return "Urgent · \(range)"
+    }
+    if snapshot.waitingCount > 0 {
+        return "\(range) · \(snapshot.waitingCount) waiting"
+    }
+    return range
 }
 
 private struct EmptyWidgetBody: View {

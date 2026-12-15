@@ -320,4 +320,148 @@ struct WidgetTests {
 
         #expect(!success)
     }
+
+    @Test func displayPageSlicesDeduplicatesAndClampsOutOfRangePages() {
+        let u1 = makeItem(id: "u1", title: "Urgent 1", urgent: true)
+        let p1 = makeItem(id: "p1", title: "Plan 1")
+        let p2 = makeItem(id: "p2", title: "Plan 2")
+        let pDone = makeItem(id: "pDone", title: "Plan Done")
+        let n1 = makeItem(id: "n1", title: "New 1")
+        let a1 = makeItem(id: "a1", title: "Also 1")
+        let a2 = makeItem(id: "a2", title: "Also 2")
+        let a3 = makeItem(id: "a3", title: "Also 3")
+
+        let now = NowView(
+            date: "2026-10-01",
+            area: nil,
+            areas: ["home"],
+            plan: [
+                NowView.PlanRow(item: u1, done: false), // duplicates urgent
+                NowView.PlanRow(item: p1, done: false),
+                NowView.PlanRow(item: p2, done: false),
+                NowView.PlanRow(item: pDone, done: true),
+            ],
+            newItems: [n1],
+            also: [a1, a2, a3],
+            moreCount: 0,
+            urgent: [u1],
+            enoughUntil: nil,
+            waitingCount: 0,
+            restingCount: 0,
+            away: nil
+        )
+        let snap = WidgetNowSnapshot.from(now: now, serverURL: nil, timezone: nil)
+
+        // 7 open deduplicated items: u1, p1, p2, n1, a1, a2, a3
+        let page0 = snap.displayPage(index: 0, pageSize: 3, includeDonePlan: false, includeAlso: true)
+        #expect(page0.rows.map(\.id) == ["u1", "p1", "p2"])
+        #expect(page0.pageIndex == 0)
+        #expect(page0.pageCount == 3)
+        #expect(page0.totalRows == 7)
+        #expect(page0.startIndex == 0)
+        #expect(page0.endIndex == 3)
+        #expect(page0.isPaginated)
+        #expect(!page0.canGoPrevious)
+        #expect(page0.canGoNext)
+
+        let page1 = snap.displayPage(index: 1, pageSize: 3, includeDonePlan: false, includeAlso: true)
+        #expect(page1.rows.map(\.id) == ["n1", "a1", "a2"])
+        #expect(page1.pageIndex == 1)
+        #expect(page1.startIndex == 3)
+        #expect(page1.endIndex == 6)
+        #expect(page1.canGoPrevious)
+        #expect(page1.canGoNext)
+
+        let page2 = snap.displayPage(index: 2, pageSize: 3, includeDonePlan: false, includeAlso: true)
+        #expect(page2.rows.map(\.id) == ["a3"])
+        #expect(page2.pageIndex == 2)
+        #expect(page2.startIndex == 6)
+        #expect(page2.endIndex == 7)
+        #expect(page2.canGoPrevious)
+        #expect(!page2.canGoNext)
+
+        // Out-of-range indices clamp to valid bounds.
+        let clampedHigh = snap.displayPage(index: 99, pageSize: 3, includeDonePlan: false, includeAlso: true)
+        #expect(clampedHigh == page2)
+        let clampedLow = snap.displayPage(index: -4, pageSize: 3, includeDonePlan: false, includeAlso: true)
+        #expect(clampedLow == page0)
+
+        // Including done plan items yields 8 rows -> 2 pages of 6 for Large widget.
+        let large0 = snap.displayPage(index: 0, pageSize: WidgetPageFamily.large.pageSize, includeDonePlan: true, includeAlso: true)
+        let large1 = snap.displayPage(index: 1, pageSize: WidgetPageFamily.large.pageSize, includeDonePlan: true, includeAlso: true)
+        #expect(large0.totalRows == 8)
+        #expect(large0.pageCount == 2)
+        #expect(large0.rows.map(\.id) == ["u1", "p1", "p2", "n1", "pDone", "a1"])
+        #expect(large1.rows.map(\.id) == ["a2", "a3"])
+
+        // Resting snapshot pages only through urgent items.
+        var restingNow = now
+        restingNow.enoughUntil = "2026-10-02T04:00:00Z"
+        restingNow.urgent = [
+            makeItem(id: "u1", title: "U1", urgent: true),
+            makeItem(id: "u2", title: "U2", urgent: true),
+            makeItem(id: "u3", title: "U3", urgent: true),
+            makeItem(id: "u4", title: "U4", urgent: true),
+        ]
+        let restingSnap = WidgetNowSnapshot.from(now: restingNow, serverURL: nil, timezone: nil)
+        let restingPage1 = restingSnap.displayPage(index: 1, pageSize: 3, includeDonePlan: true, includeAlso: true)
+        #expect(restingPage1.totalRows == 4)
+        #expect(restingPage1.pageCount == 2)
+        #expect(restingPage1.rows.map(\.id) == ["u4"])
+
+        // Empty snapshot yields empty non-paginated page.
+        let empty = WidgetNowSnapshot.signedOut().displayPage(index: 2, pageSize: 3)
+        #expect(empty.rows.isEmpty)
+        #expect(empty.pageCount == 0)
+        #expect(!empty.isPaginated)
+        #expect(!empty.canGoPrevious)
+        #expect(!empty.canGoNext)
+    }
+
+    @Test func pageStoreIsolatesFamiliesAreasAndCacheWindow() {
+        let suite = "dev.andrewgarrett.tuit.tests.pages.\(UUID().uuidString)"
+        let store = WidgetPageStore(suiteName: suite)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+
+        let defaults = UserDefaults(suiteName: suite)
+        defaults?.set("https://tuit.example.com", forKey: TuitGroup.serverURLKey)
+
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let snapshotSavedAt = base.addingTimeInterval(-60)
+
+        #expect(store.page(area: nil, family: .medium) == 0)
+        #expect(!store.shouldUseCachedSnapshot(area: nil, family: .medium, snapshotSavedAt: snapshotSavedAt, now: base))
+
+        store.setPage(2, area: nil, family: .medium, now: base)
+        store.setPage(1, area: nil, family: .large, now: base)
+        store.setPage(3, area: "home", family: .medium, now: base)
+        store.setPage(4, area: "all", family: .medium, now: base) // must not collide with nil ("All areas")
+        store.setPage(-5, area: "work", family: .small, now: base)
+
+        #expect(store.page(area: nil, family: .medium) == 2)
+        #expect(store.page(area: nil, family: .large) == 1)
+        #expect(store.page(area: "home", family: .medium) == 3)
+        #expect(store.page(area: "#Home", family: .medium) == 3)
+        #expect(store.page(area: "all", family: .medium) == 4)
+        #expect(store.page(area: "work", family: .small) == 0)
+
+        // Immediately after a page turn, timeline reloads may serve the cached snapshot.
+        #expect(store.shouldUseCachedSnapshot(area: nil, family: .medium, snapshotSavedAt: snapshotSavedAt, now: base.addingTimeInterval(2)))
+        // Once the cache window expires, timeline reloads fetch fresh data.
+        #expect(!store.shouldUseCachedSnapshot(area: nil, family: .medium, snapshotSavedAt: snapshotSavedAt, now: base.addingTimeInterval(30)))
+        // A newer snapshot saved after the page turn also bypasses the cache shortcut.
+        #expect(!store.shouldUseCachedSnapshot(area: nil, family: .medium, snapshotSavedAt: base.addingTimeInterval(1), now: base.addingTimeInterval(2)))
+
+        // Clearing pending turns for an area only clears turns, preserving the page index.
+        store.clearPendingPageTurn(area: nil)
+        #expect(!store.shouldUseCachedSnapshot(area: nil, family: .medium, snapshotSavedAt: snapshotSavedAt, now: base.addingTimeInterval(2)))
+        #expect(store.page(area: nil, family: .medium) == 2)
+        #expect(store.shouldUseCachedSnapshot(area: "home", family: .medium, snapshotSavedAt: snapshotSavedAt, now: base.addingTimeInterval(2)))
+
+        // clearAll removes page keys without touching unrelated App Group settings.
+        store.clearAll()
+        #expect(store.page(area: nil, family: .medium) == 0)
+        #expect(store.page(area: "home", family: .medium) == 0)
+        #expect(defaults?.string(forKey: TuitGroup.serverURLKey) == "https://tuit.example.com")
+    }
 }

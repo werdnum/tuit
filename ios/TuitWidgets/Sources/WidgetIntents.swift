@@ -113,10 +113,48 @@ struct CompleteTaskFromWidgetIntent: AppIntent {
                 )
                 WidgetSnapshotStore.shared.save(snap)
             }
+            WidgetPageStore.shared.clearPendingPageTurn(area: area)
+            if area != nil {
+                WidgetPageStore.shared.clearPendingPageTurn(area: nil)
+            }
             WidgetCenter.shared.reloadAllTimelines()
         } catch {
+            WidgetPageStore.shared.clearPendingPageTurn(area: area)
             // If a conflict or network failure happened, reload timelines so the widget reflects latest state.
             WidgetCenter.shared.reloadAllTimelines()
+        }
+        return .result()
+    }
+}
+
+/// Steps a Home Screen Tuit Now widget forward or backward through its task pages.
+struct PageNowWidgetIntent: AppIntent {
+    static let title: LocalizedStringResource = "Scroll Tuit Now Widget"
+    static let description = IntentDescription("Show another page of tasks in the Tuit Now widget.")
+    static let openAppWhenRun = false
+    static let isDiscoverable = false
+
+    @Parameter(title: "Area")
+    var area: String?
+
+    @Parameter(title: "Family")
+    var family: String
+
+    @Parameter(title: "Page")
+    var page: Int
+
+    init() {}
+
+    init(area: String?, family: WidgetPageFamily, page: Int) {
+        self.area = area
+        self.family = family.rawValue
+        self.page = page
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        if let parsedFamily = WidgetPageFamily(rawValue: family) {
+            WidgetPageStore.shared.setPage(page, area: area, family: parsedFamily)
         }
         return .result()
     }

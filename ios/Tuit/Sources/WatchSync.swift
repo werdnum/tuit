@@ -49,6 +49,7 @@ final class WatchSync: NSObject {
 
     func publishSignedOut() {
         WidgetSnapshotStore.shared.clearAll()
+        WidgetPageStore.shared.clearAll()
         let signedOut = WidgetNowSnapshot.signedOut()
         WidgetSnapshotStore.shared.save(signedOut)
         WidgetCenter.shared.reloadAllTimelines()
