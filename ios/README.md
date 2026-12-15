@@ -22,10 +22,11 @@ interpret anything itself: urgency, labels, recurrence and visibility all come f
 - **Live updates**: while the app is open it polls `/api/changes` every 15 seconds and
   reloads when the feed moves.
 - **Widgets**: configurable Home Screen (Small, Medium, Large) and Lock Screen (Circular,
-  Rectangular, Inline) widgets for Now, optionally narrowed to a single `#area`. Medium and Large
-  widgets support completing single-part tasks directly and quick-capturing via `+`. Widgets read
-  the shared App Group (`group.dev.andrewgarrett.tuit`) snapshot and refresh `/api/now` directly
-  using the shared Keychain.
+  Rectangular, Inline) widgets for Now, optionally narrowed to a single `#area`. Home Screen
+  widgets page through the full Now list with interactive up/down scroll controls; Medium and Large
+  widgets also support completing single-part tasks directly and quick-capturing via `+`. Widgets
+  read the shared App Group (`group.dev.andrewgarrett.tuit`) snapshot and refresh `/api/now`
+  directly using the shared Keychain.
 - **Apple Watch & complications**: companion watchOS app (`TuitWatch`) showing Now (Urgent,
   Today, New, Everything else, and resting state) with tap-to-view and Mark Done via iPhone, plus
   WidgetKit watch face complications and Smart Stack widget (`Corner`, `Circular`, `Rectangular`,
