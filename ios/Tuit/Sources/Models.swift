@@ -117,6 +117,13 @@ nonisolated struct Claim: Codable, Hashable, Sendable {
     var sideEffects: Bool
 }
 
+/// Enough of another task to name and link it (parent, blocker, merge target).
+nonisolated struct TaskRef: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var title: String
+    var state: String
+}
+
 nonisolated struct TaskItem: Codable, Hashable, Identifiable, Sendable {
     var id: String
     var title: String
@@ -141,8 +148,14 @@ nonisolated struct TaskItem: Codable, Hashable, Identifiable, Sendable {
     var recurrence: Recurrence?
     var attachments: [Attachment]
     var question: Question? = nil
+    /// The task this is a part of. One level: a part has no parts of its own.
+    var parentId: String? = nil
     /// Parts still open or waiting; absent when there are none.
     var openParts: Int? = nil
+    /// The parent's title, when a list view loaded it and the reader may see the parent.
+    var parentTitle: String? = nil
+    /// The parent's deadline, when a list view loaded it and the reader may see the parent.
+    var parentDeadline: Moment? = nil
     var lastDoneAt: String?
     var lastSkipAt: String?
     var claim: Claim?
@@ -257,11 +270,13 @@ struct ActivityEntry: Codable, Hashable, Identifiable {
     var author: Author
 }
 
-/// `{task, status}` from every task mutation, plus `activity` from GET /api/tasks/:id.
+/// `{task, status}` from every task mutation, plus `parts`, `part_of` and `activity` from GET /api/tasks/:id.
 struct TaskView: Codable {
     var task: TaskItem
     var status: TaskStatus
-    var activity: [ActivityEntry]?
+    var parts: [TaskItem]? = nil
+    var partOf: TaskRef? = nil
+    var activity: [ActivityEntry]? = nil
 }
 
 nonisolated struct QueueItem: Codable, Hashable, Identifiable, Sendable {

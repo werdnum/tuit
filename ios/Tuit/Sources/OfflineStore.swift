@@ -250,13 +250,28 @@ final class OfflineStore {
                     }
                 }
                 let detailKey = Self.key("/tasks/" + view.task.id)
-                // Mutation responses omit history; retain downloaded history until a detail GET
-                // can replace it with the complete authoritative activity list.
+                // Mutation responses omit history, parts and parent ref; retain downloaded detail
+                // fields until a detail GET can replace them with the authoritative response.
                 var snapshotData = data
-                if view.activity == nil, let saved = state.snapshots[detailKey],
+                if let saved = state.snapshots[detailKey],
                    let previous = try? API.decoder.decode(TaskView.self, from: saved.data) {
-                    view.activity = previous.activity
-                    snapshotData = try API.encoder.encode(view)
+                    var changed = false
+                    if view.activity == nil, let activity = previous.activity {
+                        view.activity = activity
+                        changed = true
+                    }
+                    if view.parts == nil, original?["open_parts"] == nil, let parts = previous.parts {
+                        view.parts = parts
+                        changed = true
+                    }
+                    if view.partOf == nil, let partOf = previous.partOf,
+                       view.task.parentId == partOf.id {
+                        view.partOf = partOf
+                        changed = true
+                    }
+                    if changed {
+                        snapshotData = try API.encoder.encode(view)
+                    }
                 }
                 next.snapshots[detailKey] = Snapshot(data: snapshotData, savedAt: .now)
                 try commit(next)

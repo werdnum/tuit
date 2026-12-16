@@ -352,6 +352,28 @@ struct CompleteEarlierSheet: View {
     }
 }
 
+struct AddPartSheet: View {
+    let task: TaskItem
+    let done: () async -> Void
+    @State private var title = ""
+
+    var body: some View {
+        SheetForm(title: "Add a part", action: "Add", canSubmit: !title.trimmed.isEmpty, submit: { api in
+            let _: TaskView = try await api.post("/tasks", CaptureBody(
+                title: title.trimmed,
+                parentId: task.id
+            ))
+        }, done: done) {
+            Section {
+                TextField("e.g. book the Eurostar", text: $title, axis: .vertical)
+                    .accessibilityIdentifier("add-part-title")
+            } footer: {
+                Text("Each part shows up on its own. This task stays out of Now until they're all closed.")
+            }
+        }
+    }
+}
+
 struct AttachSheet: View {
     let task: TaskItem
     let done: () async -> Void

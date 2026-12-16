@@ -139,4 +139,70 @@ nonisolated final class OfflineUITests: XCTestCase {
         if !mineId.isEmpty { _ = try? await request("POST", "/api/tasks/\(mineId)/complete", body: [:]) }
         if !agentId.isEmpty { _ = try? await request("POST", "/api/tasks/\(agentId)/complete", body: [:]) }
     }
+
+    @MainActor func testTaskPartsDisplayNavigationAndCreation() async throws {
+        continueAfterFailure = false
+        guard let (data, _) = try? await URLSession.shared.data(from: URL(string: "http://localhost:18089/config")!) else {
+            throw XCTSkip("Run npm run test:ios:offline for the real-backend UI test")
+        }
+        let config = try JSONDecoder().decode(Config.self, from: data)
+        func request(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+            var req = URLRequest(url: URL(string: config.base + path)!)
+            req.httpMethod = method
+            req.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+            if let body {
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            }
+            let (respData, _) = try await URLSession.shared.data(for: req)
+            return (try? JSONSerialization.jsonObject(with: respData) as? [String: Any]) ?? [:]
+        }
+        _ = try await URLSession.shared.data(from: URL(string: config.base + "/mode/online")!)
+
+        let tag = UUID().uuidString.prefix(6)
+        let parentTitle = "Europe trip \(tag)"
+        let firstPartTitle = "Plan dates \(tag)"
+        let addedPartTitle = "Book Eurostar \(tag)"
+
+        let parentCreated = try await request("POST", "/api/tasks", body: ["title": parentTitle])
+        let parentId = (parentCreated["task"] as? [String: Any])?["id"] as? String ?? ""
+        XCTAssertFalse(parentId.isEmpty)
+        let firstPartCreated = try await request("POST", "/api/tasks", body: ["title": firstPartTitle, "parent_id": parentId])
+        let firstPartId = (firstPartCreated["task"] as? [String: Any])?["id"] as? String ?? ""
+        XCTAssertFalse(firstPartId.isEmpty)
+
+        let app = XCUIApplication()
+        app.launchEnvironment = [
+            "TUIT_SERVER": config.base,
+            "TUIT_TOKEN": config.token,
+            "TUIT_RESET_OFFLINE": "1",
+            "TUIT_OPEN": parentId,
+        ]
+        app.launch()
+
+        // Parent task shows its existing part in the Parts section.
+        XCTAssertTrue(app.staticTexts[parentTitle].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts[firstPartTitle].firstMatch.waitForExistence(timeout: 15))
+
+        // Add another part from the parent task detail screen.
+        let addPartButton = app.buttons["task-add-part-button"].firstMatch
+        XCTAssertTrue(addPartButton.waitForExistence(timeout: 10))
+        addPartButton.tap()
+        let titleField = app.descendants(matching: .any).matching(identifier: "add-part-title").firstMatch
+        XCTAssertTrue(titleField.waitForExistence(timeout: 10))
+        titleField.tap()
+        titleField.typeText(addedPartTitle)
+        app.navigationBars["Add a part"].buttons["Add"].tap()
+        XCTAssertTrue(app.staticTexts[addedPartTitle].firstMatch.waitForExistence(timeout: 15))
+
+        // Tapping a part opens it and shows a tappable "Part of <parent>" link back to the parent.
+        app.staticTexts[firstPartTitle].firstMatch.tap()
+        let partOfLink = app.buttons["task-part-of-link"].firstMatch
+        XCTAssertTrue(partOfLink.waitForExistence(timeout: 15))
+        partOfLink.tap()
+        XCTAssertTrue(app.staticTexts[addedPartTitle].firstMatch.waitForExistence(timeout: 15))
+
+        app.terminate()
+        _ = try? await request("POST", "/api/tasks/\(parentId)/complete", body: ["open_parts": "done"])
+    }
 }
