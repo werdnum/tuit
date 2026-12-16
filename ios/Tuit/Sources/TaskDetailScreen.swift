@@ -15,7 +15,7 @@ struct TaskDetailScreen: View {
     @State private var confirmDone = false
 
     enum Sheet: String, Identifiable {
-        case note, handOff, askQuestion, answerOther, waiting, complete, edit, attach
+        case note, handOff, askQuestion, answerOther, waiting, complete, edit, attach, addPart
         var id: String { rawValue }
     }
 
@@ -128,6 +128,19 @@ struct TaskDetailScreen: View {
                     }
                 }
                 .padding(.vertical, 4)
+                if let parent = v.partOf {
+                    NavigationLink(value: parent.id) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.turn.left.up")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            (Text("Part of ").foregroundStyle(.secondary)
+                                + Text(parent.title).foregroundStyle(.primary))
+                                .font(.callout)
+                        }
+                    }
+                    .accessibilityIdentifier("task-part-of-link")
+                }
             }
 
             if !t.isClosed, let q = t.question {
@@ -184,6 +197,8 @@ struct TaskDetailScreen: View {
                 }
             }
 
+            partsSection(v)
+
             if !t.brief.isEmpty {
                 Section("Brief") {
                     MarkdownView(t.brief)
@@ -227,6 +242,60 @@ struct TaskDetailScreen: View {
             .font(.footnote)
         }
         .listStyle(.insetGrouped)
+    }
+
+    @ViewBuilder
+    private func partsSection(_ v: TaskView) -> some View {
+        let t = v.task
+        let parts = v.parts ?? []
+        if t.parentId == nil, t.recurrence == nil, !parts.isEmpty || t.openPartCount > 0 {
+            Section("Parts") {
+                if parts.isEmpty, v.parts == nil, t.openPartCount > 0 {
+                    Text("Connect to load \(partsText(t.openPartCount)).")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(parts) { part in
+                    NavigationLink(value: part.id) {
+                        PartRow(part: part)
+                    }
+                    .accessibilityIdentifier("task-part-row-\(part.id)")
+                    .contextMenu { TaskShareButton(task: part) }
+                    .swipeActions(edge: .leading) {
+                        if !part.isClosed {
+                            Button {
+                                Task { await completePart(part) }
+                            } label: {
+                                Label("Done", systemImage: "checkmark")
+                            }
+                            .tint(.green)
+                        }
+                    }
+                }
+                if !t.isClosed {
+                    Button { sheet = .addPart } label: {
+                        Label("Add a part", systemImage: "plus.circle")
+                    }
+                    .accessibilityIdentifier("task-add-part-button")
+                }
+            }
+        }
+    }
+
+    private func completePart(_ part: TaskItem) async {
+        guard let api = session.api else { return }
+        do {
+            let _: TaskView = try await api.post(
+                "/tasks/\(part.id)/complete",
+                CompleteBody(expectedRevision: part.revision)
+            )
+            error = nil
+        } catch APIError.queued {
+            error = nil
+        } catch {
+            self.error = session.handle(error)
+        }
+        await load()
     }
 
     @ViewBuilder
@@ -358,6 +427,17 @@ struct TaskDetailScreen: View {
                         tint: .blue
                     )
                 }
+                if t.parentId == nil, t.recurrence == nil, (v.parts ?? []).isEmpty, t.openPartCount == 0 {
+                    Button { sheet = .addPart } label: {
+                        ActionRowLabel(
+                            title: "Break into parts…",
+                            subtitle: "Split into subtasks that show up on their own",
+                            systemImage: "checklist",
+                            tint: .accentColor
+                        )
+                    }
+                    .accessibilityIdentifier("task-add-part-button")
+                }
                 if t.state == "waiting" {
                     Button {
                         Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/checkpoint", CheckpointBody(note: "No longer waiting", state: "open", expectedRevision: t.revision)) } }
@@ -455,6 +535,7 @@ struct TaskDetailScreen: View {
         case .complete: CompleteEarlierSheet(task: t) { await load() }
         case .edit: EditTaskSheet(task: t) { await load() }
         case .attach: AttachSheet(task: t) { await load() }
+        case .addPart: AddPartSheet(task: t) { await load() }
         }
     }
 
@@ -502,6 +583,75 @@ struct TaskDetailScreen: View {
             self.error = session.handle(error)
         }
         await load()
+    }
+}
+
+private struct PartRow: View {
+    @Environment(Session.self) private var session
+    let part: TaskItem
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(iconTint)
+                .imageScale(.medium)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    if part.isPrivate {
+                        Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(part.title)
+                        .strikethrough(part.state == "done")
+                        .foregroundStyle(part.isClosed ? .secondary : .primary)
+                }
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var icon: String {
+        if part.isClosed {
+            switch part.state {
+            case "done": return "checkmark.circle.fill"
+            case "expired": return "xmark.circle"
+            case "shelved": return "archivebox"
+            default: return "checkmark.circle"
+            }
+        }
+        if part.question != nil { return "questionmark.circle" }
+        if part.state == "waiting" { return "hourglass" }
+        return "circle"
+    }
+
+    private var iconTint: Color {
+        if part.isClosed { return part.state == "done" ? .green : .secondary }
+        if part.question != nil { return .accentColor }
+        return .secondary
+    }
+
+    private var subtitle: String {
+        if part.isClosed {
+            let when = part.closedAt.map { "\(part.state.capitalized) \(Fmt.ago($0))" } ?? part.state.capitalized
+            return [when, part.closeReason].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        let who = session.actorName(part.nextActor)
+        var pieces: [String] = []
+        if part.state == "waiting" {
+            if let w = part.waiting, !w.for.isEmpty {
+                pieces.append("Waiting for \(w.for)")
+            } else {
+                pieces.append("Waiting")
+            }
+        }
+        let next = part.nextAction.isEmpty ? "Next: \(who)" : "Next: \(who) — \(part.nextAction)"
+        pieces.append(next)
+        return pieces.joined(separator: " · ")
     }
 }
 

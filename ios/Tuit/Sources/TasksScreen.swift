@@ -300,6 +300,12 @@ struct BrowseTaskRow: View {
                     Text(task.title)
                         .foregroundStyle(task.isClosed ? .secondary : .primary)
                 }
+                if let parentTitle = task.parentTitle {
+                    Text("Part of \(parentTitle)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 HStack(spacing: 6) {
                     if showArea, let area = task.area {
                         Text("#\(area)").fontWeight(.medium).foregroundStyle(.tint)

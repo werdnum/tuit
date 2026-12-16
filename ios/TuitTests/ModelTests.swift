@@ -391,3 +391,52 @@ let taskJSON = #"""
     #expect(answerJson["idempotency_key"] is String)
     #expect(API.canQueue("POST", "/tasks/abc/answer", answerData))
 }
+
+@Test func decodesPartsParentRefAndEncodesPartCapture() throws {
+    let baseTask = try API.decoder.decode(TaskView.self, from: Data(taskJSON.utf8)).task
+    var child = baseTask
+    child.id = "part1234"
+    child.title = "book the Eurostar"
+    child.state = "open"
+    child.parentId = baseTask.id
+    child.parentTitle = baseTask.title
+    child.parentDeadline = .date("2026-10-01")
+    child.waiting = nil
+
+    let parentPayload = #"""
+    {"task":{"id":"trip1234","seq":10,"title":"Europe trip booked","brief":"","next_action":"","done_means":"","owner":"alex","visibility":"household","next_actor":{"kind":"user","user":"alex"},"actor_since":"2026-09-29T23:01:39.147Z","state":"open","close_reason":"","closed_at":null,"waiting":null,"available_from":null,"available_rule":null,"target":null,"target_rule":null,"deadline":{"date":"2026-10-01"},"expires":null,"area":"travel","requires":[],"prefers":[],"recurrence":null,"attachments":[],"parent_id":null,"open_parts":1,"last_done_at":null,"last_skip_at":null,"claim":null,"revision":1,"created_at":"2026-09-29T23:01:39.147Z","updated_at":"2026-09-29T23:01:39.147Z","created_by":{"user":"alex","agent":null}},"status":{"available":false,"held":"1 part still open","label":"deadline tomorrow","urgent":null,"follow_up_due":false,"claim_lapsed":false,"routine":null,"snoozed_until":null,"pinned":false},"parts":[{"id":"part1234","seq":11,"title":"book the Eurostar","brief":"","next_action":"check times","done_means":"","owner":"alex","visibility":"household","next_actor":{"kind":"user","user":"alex"},"actor_since":"2026-09-29T23:01:39.147Z","state":"open","close_reason":"","closed_at":null,"waiting":null,"available_from":null,"available_rule":null,"target":null,"target_rule":null,"deadline":null,"expires":null,"area":"travel","requires":[],"prefers":[],"recurrence":null,"attachments":[],"parent_id":"trip1234","parent_title":"Europe trip booked","parent_deadline":{"date":"2026-10-01"},"last_done_at":null,"last_skip_at":null,"claim":null,"revision":1,"created_at":"2026-09-29T23:01:39.147Z","updated_at":"2026-09-29T23:01:39.147Z","created_by":{"user":"alex","agent":null}}],"part_of":null,"activity":[]}
+    """#
+    let parentView = try API.decoder.decode(TaskView.self, from: Data(parentPayload.utf8))
+    #expect(parentView.task.openPartCount == 1)
+    #expect(parentView.partOf == nil)
+    #expect(parentView.parts?.count == 1)
+    #expect(parentView.parts?.first?.id == "part1234")
+    #expect(parentView.parts?.first?.parentId == "trip1234")
+    #expect(parentView.parts?.first?.parentTitle == "Europe trip booked")
+    #expect(parentView.parts?.first?.parentDeadline == .date("2026-10-01"))
+
+    let childPayload = parentPayload.replacingOccurrences(
+        of: #""part_of":null"#,
+        with: #""part_of":{"id":"trip1234","title":"Europe trip booked","state":"open"}"#
+    )
+    let childView = try API.decoder.decode(TaskView.self, from: Data(childPayload.utf8))
+    #expect(childView.partOf == TaskRef(id: "trip1234", title: "Europe trip booked", state: "open"))
+
+    // Older payloads without parts or part_of still decode cleanly.
+    let older = try API.decoder.decode(TaskView.self, from: Data(taskJSON.utf8))
+    #expect(older.parts == nil)
+    #expect(older.partOf == nil)
+    #expect(older.task.parentId == nil)
+
+    // CaptureBody omits parent_id for standalone captures and includes it for parts.
+    let plainData = try API.encoder.encode(CaptureBody(title: "standalone"))
+    let plainJson = try JSONSerialization.jsonObject(with: plainData) as! [String: Any]
+    #expect(plainJson["parent_id"] == nil)
+
+    let partData = try API.encoder.encode(CaptureBody(title: "book the Eurostar", parentId: "trip1234"))
+    let partJson = try JSONSerialization.jsonObject(with: partData) as! [String: Any]
+    #expect(partJson["title"] as? String == "book the Eurostar")
+    #expect(partJson["parent_id"] as? String == "trip1234")
+    #expect(partJson["idempotency_key"] is String)
+    #expect(API.canQueue("POST", "/tasks", partData))
+}

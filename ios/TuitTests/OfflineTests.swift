@@ -126,6 +126,44 @@ struct OfflineTests {
         #expect(saved.activity == previous.activity)
     }
 
+    @Test func mutationAcknowledgementRetainsPartsAndParentRefUnlessChanged() async throws {
+        let store = store()
+        defer { store.clear() }
+        var previous = try API.decoder.decode(TaskView.self, from: response)
+        var child = previous.task
+        child.id = "part-1"
+        child.title = "book the Eurostar"
+        child.parentId = previous.task.id
+        previous.parts = [child]
+        previous.task.parentId = "parent-1"
+        previous.partOf = TaskRef(id: "parent-1", title: "Europe trip", state: "open")
+        try store.save(try API.encoder.encode(previous), path: "/tasks/" + previous.task.id)
+
+        // Ordinary edit keeps both parts and partOf.
+        _ = try store.enqueue(method: "PATCH", path: "/tasks/\(previous.task.id)", body: API.encoder.encode(EditBody(title: "Renamed", expectedRevision: previous.task.revision)))
+        var editResp = previous
+        editResp.task.title = "Renamed"
+        editResp.task.revision += 1
+        editResp.parts = nil
+        editResp.partOf = nil
+        editResp.activity = nil
+        try await store.sync { _ in try API.encoder.encode(editResp) }
+        let afterEdit = try API.decoder.decode(TaskView.self, from: #require(store.cached("/tasks/" + previous.task.id)))
+        #expect(afterEdit.parts?.map(\.id) == ["part-1"])
+        #expect(afterEdit.partOf == previous.partOf)
+
+        // Closing with open_parts does not retain stale parts; detaching parent does not retain partOf.
+        _ = try store.enqueue(method: "POST", path: "/tasks/\(previous.task.id)/complete", body: API.encoder.encode(CompleteBody(expectedRevision: editResp.task.revision, openParts: "done")))
+        var closeResp = editResp
+        closeResp.task.state = "done"
+        closeResp.task.parentId = nil
+        closeResp.task.revision += 1
+        try await store.sync { _ in try API.encoder.encode(closeResp) }
+        let afterClose = try API.decoder.decode(TaskView.self, from: #require(store.cached("/tasks/" + previous.task.id)))
+        #expect(afterClose.parts == nil)
+        #expect(afterClose.partOf == nil)
+    }
+
     @Test func queriesAreIsolatedAndCanonical() throws {
         let store = store()
         defer { store.clear() }

@@ -341,6 +341,12 @@ struct TaskRow: View {
                         .strikethrough(done)
                         .foregroundStyle(done ? .secondary : .primary)
                 }
+                if let parentTitle = item.task.parentTitle {
+                    Text("Part of \(parentTitle)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 if !item.task.nextAction.isEmpty, !done {
                     Text(item.task.nextAction).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }

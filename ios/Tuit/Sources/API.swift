@@ -159,6 +159,7 @@ struct API {
 /// Request bodies. Optional fields left nil are omitted, so the server leaves them alone.
 struct CaptureBody: Encodable {
     var title: String
+    var parentId: String? = nil
     var idempotencyKey = UUID().uuidString
 }
 
