@@ -80,7 +80,9 @@ switched off.
   becomes `agent:claude-ai`.
 
 Register one client per connector (claude.ai, ChatGPT, Claude Code), each with an audience mapper
-for `tuit-mcp`.
+for `tuit-mcp`. The metadata advertises `openid email offline_access`, so give each client the
+`offline_access` scope too: without it a connector's refresh token ends with the issuer's SSO
+session (Keycloak's maximum session lifespan) and the connector has to be authorised again.
 
 This lets a gateway validate the same JWT before a request ever reaches Tuit. Expose `/mcp` and
 `/.well-known/oauth-protected-resource` publicly, with the gateway checking the issuer, the

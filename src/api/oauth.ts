@@ -44,7 +44,10 @@ export function oauthRoutes(app: App): Hono<AuthEnv> {
     c.json({
       resource: `${base}/mcp`,
       authorization_servers: [config.mcpJwt?.issuer ?? base],
-      scopes_supported: config.mcpJwt ? ["openid", "email"] : ["tasks", "tasks:read"],
+      // offline_access lets a connector's refresh token outlive the issuer's SSO session.
+      scopes_supported: config.mcpJwt
+        ? ["openid", "email", "offline_access"]
+        : ["tasks", "tasks:read"],
       bearer_methods_supported: ["header"],
       resource_name: "Household tasks",
     }),
