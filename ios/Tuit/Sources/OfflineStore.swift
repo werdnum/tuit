@@ -93,10 +93,12 @@ final class OfflineStore {
            let list = try? API.decoder.decode(TaskList.self, from: all.data) {
             let q = (query["q"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let stateParam = query["state"].flatMap { $0.isEmpty ? nil : $0 } ?? (q.isEmpty ? "active" : "all")
-            let areaParam = query["area"].flatMap { raw -> String? in
-                let normalized = normalizeAreaFilter(raw)
-                return normalized.isEmpty ? nil : normalized
-            }
+            let areaFilter = BrowseAreaFilter.parse(
+                areaValues: query["area"].map { [$0] } ?? [],
+                includeValues: query["include_area"].map { [$0] } ?? [],
+                excludeValues: query["exclude_area"].map { [$0] } ?? []
+            )
+            let hidden = cachedHiddenAreas()
             let limit: Int = {
                 guard let raw = query["limit"], !raw.isEmpty else { return 50 }
                 if raw == "all" { return .max }
@@ -107,7 +109,13 @@ final class OfflineStore {
             let areas = Array(Set(areaPool.compactMap(\.area))).sorted()
             let hasNoArea = areaPool.contains { $0.area == nil }
 
-            let matched = filterOfflineTasks(list.tasks, state: stateParam, area: areaParam, text: q)
+            let matched = filterOfflineTasks(
+                list.tasks,
+                state: stateParam,
+                areaFilter: areaFilter,
+                hiddenByDefault: hidden,
+                text: q
+            )
             let ordered = matched.sorted { a, b in
                 if a.isClosed != b.isClosed { return !a.isClosed }
                 if a.isClosed {
@@ -121,26 +129,100 @@ final class OfflineStore {
                     .flatMap { try? API.decoder.decode(TaskView.self, from: $0.data) }
                 return BrowseItem(task: task, status: task.isClosed ? nil : detail?.status)
             }
+            let extraNamed: [String] = switch areaFilter {
+            case .only(let s): s.filter { $0 != "none" }
+            case .delta(let inc, _): inc.filter { $0 != "none" }
+            }
+            let knownNamed = Array(Set(areas + extraNamed)).sorted()
+            let hiddenByDefault = knownNamed.filter { hidden.contains($0) }
+            let selected = areaFilter.selectedAreas(
+                allAreas: knownNamed,
+                hasNoArea: hasNoArea,
+                hiddenByDefault: hidden
+            ).sorted()
             let view = BrowseView(
                 state: stateParam,
-                area: areaParam,
+                area: areaFilter.singleExplicitArea,
                 q: q,
                 items: Array(page),
                 total: total,
                 moreCount: max(0, total - page.count),
                 areas: areas,
-                hasNoArea: hasNoArea
+                hasNoArea: hasNoArea,
+                hiddenByDefault: hiddenByDefault,
+                selectedAreas: selected,
+                isDefaultAreas: areaFilter.isDefault
             )
             return try? API.encoder.encode(view)
         }
         return nil
     }
 
-    private func filterOfflineTasks(_ tasks: [TaskItem], state: String?, area: String?, text: String?) -> [TaskItem] {
+    private func cachedHiddenAreas() -> Set<String> {
+        var candidates: [(Date, Set<String>)] = []
+        for key in [Self.key("/areas", ["all": "1"]), Self.key("/areas")] {
+            if let snap = state.snapshots[key],
+               let list = try? API.decoder.decode(AreaSettingsList.self, from: snap.data) {
+                candidates.append((snap.savedAt, Set(list.areas.filter(\.hiddenByDefault).map(\.area))))
+            }
+        }
+        if let snap = state.snapshots[Self.key("/now")],
+           let now = try? API.decoder.decode(NowView.self, from: snap.data),
+           let hidden = now.hiddenByDefault {
+            candidates.append((snap.savedAt, Set(hidden)))
+        }
+        return candidates.max(by: { $0.0 < $1.0 })?.1 ?? []
+    }
+
+    /// Applies an acknowledged area-setting mutation to cached area/Now snapshots and clears stale
+    /// browse pages so offline synthesis immediately reflects the change.
+    func recordAreaSetting(_ setting: AreaSetting) throws {
+        guard active else { throw CancellationError() }
+        var next = state
+        let nowDate = Date.now
+        for key in [Self.key("/areas", ["all": "1"]), Self.key("/areas")] {
+            guard let snap = next.snapshots[key],
+                  var list = try? API.decoder.decode(AreaSettingsList.self, from: snap.data) else { continue }
+            if let i = list.areas.firstIndex(where: { $0.area == setting.area }) {
+                list.areas[i] = setting
+            } else {
+                list.areas.append(setting)
+                list.areas.sort { $0.area < $1.area }
+            }
+            if let encoded = try? API.encoder.encode(list) {
+                next.snapshots[key] = Snapshot(data: encoded, savedAt: nowDate)
+            }
+        }
+        let nowKey = Self.key("/now")
+        if let snap = next.snapshots[nowKey],
+           var nowView = try? API.decoder.decode(NowView.self, from: snap.data) {
+            var hidden = Set(nowView.hiddenByDefault ?? [])
+            if setting.hiddenByDefault { hidden.insert(setting.area) } else { hidden.remove(setting.area) }
+            nowView.hiddenByDefault = hidden.sorted()
+            if let encoded = try? API.encoder.encode(nowView) {
+                next.snapshots[nowKey] = Snapshot(data: encoded, savedAt: nowDate)
+            }
+        }
+        next.snapshots = next.snapshots.filter { !$0.key.hasPrefix("/browse?") }
+        try commit(next)
+    }
+
+    private func filterOfflineTasks(
+        _ tasks: [TaskItem],
+        state: String?,
+        area: String? = nil,
+        areaFilter: BrowseAreaFilter? = nil,
+        hiddenByDefault: Set<String> = [],
+        text: String?
+    ) -> [TaskItem] {
         let needle = text?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         return tasks.filter { task in
             guard state.map({ task.matches(state: $0) }) ?? true else { return false }
-            guard task.matches(area: area) else { return false }
+            if let areaFilter {
+                guard areaFilter.matches(area: task.area, hiddenByDefault: hiddenByDefault) else { return false }
+            } else {
+                guard task.matches(area: area) else { return false }
+            }
             guard !needle.isEmpty else { return true }
             let detail = self.state.snapshots[Self.key("/tasks/" + task.id)]
                 .flatMap { try? API.decoder.decode(TaskView.self, from: $0.data) }

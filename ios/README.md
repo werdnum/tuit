@@ -13,9 +13,11 @@ interpret anything itself: urgency, labels, recurrence and visibility all come f
   a routine, add a note, hand off, set waiting-for or stop waiting, snooze, pin, edit, attach a
   link, mark it no longer relevant, shelve or reopen. Every change sends `expected_revision`, so a
   concurrent edit shows up as a conflict instead of being overwritten.
-- **Tasks**: browse and search everything you can see regardless of whose turn it is or
-  hidden-by-default areas, with state chips (`Active`, `Open`, `Waiting`, `Closed`, `All`), area
-  chips (`All areas`, `#area`, `No area`), status/held details, and 50-item paging.
+- **Tasks**: browse and search everything you can see regardless of whose turn it is, with state
+  chips (`Active`, `Open`, `Waiting`, `Closed`, `All`), on/off area toggle chips (`#area`,
+  `No area`) so you can view "all except X", a `More` menu for areas hidden by default for you,
+  status/held details, and 50-item paging. Settings → Areas lets you configure per-user overrides
+  and household defaults per area.
 - **Sharing**: tap Share in a task, or long-press a task in Now or Tasks and choose
   Share task. This opens the iOS share sheet with the task's web link; recipients still need
   access to the task, and sharing doesn't change its visibility.

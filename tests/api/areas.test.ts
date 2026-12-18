@@ -241,17 +241,99 @@ describe("areas hidden by default", () => {
 
   test("settings list only areas the caller can see, and need a writer", async () => {
     await add(alex, "birthday present", { area: "secret", visibility: "private" });
-    await alex.patch("/api/areas/secret", { hidden_by_default: true });
-    await alex.patch("/api/areas/security", { hidden_by_default: true });
+    await add(alex, "mow the lawn", { area: "home" });
+    await alex.patch("/api/areas/secret", { hidden_by_default: true, scope: "default" });
+    await alex.patch("/api/areas/security", { hidden_by_default: true, scope: "default" });
+    await alex.patch("/api/areas/tuit", { hidden_by_default: true, scope: "user" });
 
     expect((await alex.get("/api/areas")).areas.map((a: any) => a.area)).toEqual([
       "secret",
       "security",
+      "tuit",
     ]);
+    // Sam sees household defaults (not private-only areas and not Alex's personal overrides).
     expect((await sam.get("/api/areas")).areas.map((a: any) => a.area)).toEqual(["security"]);
+    // ?all=1 includes visible areas still at defaults, still respecting privacy.
+    expect((await sam.get("/api/areas?all=1")).areas.map((a: any) => a.area)).toEqual([
+      "home",
+      "security",
+    ]);
     expect((await alex.call("PATCH", "/api/areas/none", { hidden_by_default: true })).status).toBe(
       400,
     );
+    expect(
+      (await alex.call("PATCH", "/api/areas/home", { hidden_by_default: null, scope: "default" }))
+        .status,
+    ).toBe(400);
+  });
+
+  test("hidden by default is per user with a household default per area", async () => {
+    await add(alex, "mow the lawn", { area: "home" });
+    await add(alex, "upgrade k3s", { area: "cluster" });
+    await add(alex, "fix feed", { area: "tuit" });
+
+    // Make #cluster hidden by default for everyone, but shown for Alex.
+    const def = await alex.patch("/api/areas/cluster", {
+      hidden_by_default: true,
+      scope: "default",
+    });
+    expect(def.area).toMatchObject({
+      area: "cluster",
+      hidden_by_default: true,
+      default_hidden_by_default: true,
+      user_hidden_by_default: null,
+    });
+    const alexOverride = await alex.patch("/api/areas/cluster", {
+      hidden_by_default: false,
+      scope: "user",
+    });
+    expect(alexOverride.area).toMatchObject({
+      area: "cluster",
+      hidden_by_default: false,
+      default_hidden_by_default: true,
+      user_hidden_by_default: false,
+    });
+
+    // Alex hides #tuit just for Alex; Sam hides nothing extra.
+    await alex.patch("/api/areas/tuit", { hidden_by_default: true, scope: "user" });
+
+    // Alex sees home + cluster on Now and Tasks; tuit is hidden for Alex.
+    const alexNow = await alex.get("/api/now");
+    expect(everything(alexNow).sort()).toEqual(["mow the lawn", "upgrade k3s"]);
+    expect(alexNow.hidden_by_default).toEqual(["tuit"]);
+    const alexBrowse = await alex.get("/api/browse");
+    expect(alexBrowse.items.map((i: any) => i.task.title).sort()).toEqual([
+      "mow the lawn",
+      "upgrade k3s",
+    ]);
+    expect(alexBrowse.hidden_by_default).toEqual(["tuit"]);
+
+    // Sam inherits #cluster hidden default and sees home + tuit; #cluster is still household-visible.
+    const samBrowse = await sam.get("/api/browse");
+    expect(samBrowse.items.map((i: any) => i.task.title).sort()).toEqual([
+      "fix feed",
+      "mow the lawn",
+    ]);
+    expect(samBrowse.hidden_by_default).toEqual(["cluster"]);
+    const samWithCluster = await sam.get("/api/browse?include_area=cluster");
+    expect(samWithCluster.items.map((i: any) => i.task.title).sort()).toEqual([
+      "fix feed",
+      "mow the lawn",
+      "upgrade k3s",
+    ]);
+
+    // Clearing Alex's personal override on #cluster reverts Alex to the household default (hidden).
+    const cleared = await alex.patch("/api/areas/cluster", {
+      hidden_by_default: null,
+      scope: "user",
+    });
+    expect(cleared.area).toMatchObject({
+      area: "cluster",
+      hidden_by_default: true,
+      default_hidden_by_default: true,
+      user_hidden_by_default: null,
+    });
+    expect((await alex.get("/api/browse")).hidden_by_default).toEqual(["cluster", "tuit"]);
   });
 
   test("GET /api/tasks filters by area and state, regardless of assignee or hidden area", async () => {
@@ -319,24 +401,58 @@ describe("areas hidden by default", () => {
     });
     await add(alex, "untagged errand", { next_actor: "sam" });
     await add(alex, "secret plan", { area: "secret", visibility: "private" });
-    await alex.patch("/api/areas/security", { hidden_by_default: true });
+    await alex.patch("/api/areas/security", { hidden_by_default: true, scope: "default" });
 
-    // Default browse is active across all visible areas including hidden-by-default.
+    // Default browse is active across non-hidden areas; hidden-by-default areas start off.
     const active = await alex.get("/api/browse");
     expect(active.state).toBe("active");
-    expect(active.total).toBe(5);
+    expect(active.total).toBe(3);
     expect(active.more_count).toBe(0);
     expect(active.areas).toEqual(["home", "secret", "security"]);
+    expect(active.hidden_by_default).toEqual(["security"]);
+    expect(active.selected_areas).toEqual(["home", "secret", "none"]);
+    expect(active.is_default_areas).toBe(true);
     expect(active.has_no_area).toBe(true);
-    const snoozedItem = active.items.find((i: any) => i.task.id === snoozedId);
-    expect(snoozedItem.status.snoozed_until).toBeTruthy();
     const waitItem = active.items.find((i: any) => i.task.id === waitId);
     expect(waitItem.status.held).toBe("waiting");
-    const openItem = active.items.find((i: any) => i.task.id === openId);
+
+    // Including a hidden area brings it back alongside the rest; excluding an area gives "all except X".
+    const withSec = await alex.get("/api/browse?include_area=security");
+    expect(withSec.total).toBe(5);
+    expect(withSec.is_default_areas).toBe(false);
+    const snoozedItem = withSec.items.find((i: any) => i.task.id === snoozedId);
+    expect(snoozedItem.status.snoozed_until).toBeTruthy();
+    const openItem = withSec.items.find((i: any) => i.task.id === openId);
     expect(openItem.status.available).toBe(true);
 
+    const exceptHome = await alex.get("/api/browse?exclude_area=home");
+    expect(exceptHome.items.map((i: any) => i.task.title).sort()).toEqual([
+      "secret plan",
+      "untagged errand",
+    ]);
+    expect(exceptHome.is_default_areas).toBe(false);
+
+    const exceptNone = await alex.get("/api/browse?exclude_area=none");
+    expect(exceptNone.items.map((i: any) => i.task.title).sort()).toEqual([
+      "plumber quote",
+      "secret plan",
+    ]);
+
+    const multiExplicit = await alex.get("/api/browse?area=home,security");
+    expect(multiExplicit.area).toBeNull();
+    expect(multiExplicit.items.map((i: any) => i.task.title).sort()).toEqual([
+      "bump openssl",
+      "plumber quote",
+      "renew cert",
+    ]);
+
+    const emptyExplicit = await alex.get("/api/browse?area=-");
+    expect(emptyExplicit.total).toBe(0);
+    expect(emptyExplicit.items).toEqual([]);
+    expect(emptyExplicit.selected_areas).toEqual([]);
+
     // Paging with limit reports total and more_count.
-    const paged = await alex.get("/api/browse?limit=2");
+    const paged = await alex.get("/api/browse?include_area=security&limit=2");
     expect(paged.items).toHaveLength(2);
     expect(paged.total).toBe(5);
     expect(paged.more_count).toBe(3);
@@ -351,18 +467,19 @@ describe("areas hidden by default", () => {
     expect(noArea.area).toBe("none");
     expect(noArea.items.map((i: any) => i.task.title)).toEqual(["untagged errand"]);
 
-    // Search defaults to all (including closed), unless state is explicit.
-    const searchDefault = await alex.get("/api/browse?q=curl");
+    // Search defaults to all (including closed), respecting active areas unless explicit.
+    const searchDefault = await alex.get("/api/browse?q=curl&include_area=security");
     expect(searchDefault.state).toBe("all");
     expect(searchDefault.items.map((i: any) => i.task.title)).toEqual(["patch curl"]);
 
-    const searchActive = await alex.get("/api/browse?q=curl&state=active");
+    const searchActive = await alex.get("/api/browse?q=curl&state=active&include_area=security");
     expect(searchActive.state).toBe("active");
     expect(searchActive.items).toEqual([]);
 
     // Privacy: Sam cannot see Alex's private task or private-only area.
     const samBrowse = await sam.get("/api/browse");
     expect(samBrowse.areas).toEqual(["home", "security"]);
+    expect(samBrowse.hidden_by_default).toEqual(["security"]);
     expect(samBrowse.items.map((i: any) => i.task.title)).not.toContain("secret plan");
   });
 });

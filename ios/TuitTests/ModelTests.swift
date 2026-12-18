@@ -440,3 +440,58 @@ let taskJSON = #"""
     #expect(partJson["idempotency_key"] is String)
     #expect(API.canQueue("POST", "/tasks", partData))
 }
+
+@Test func browseAreaFilterTogglesOnOffAndParsesDeepLinks() throws {
+    let all = ["home", "security", "tuit"]
+    let hidden: Set<String> = ["security"]
+
+    // Default turns on visible areas + No area, leaves hidden-by-default off.
+    let def = BrowseAreaFilter.default
+    #expect(def.selectedAreas(allAreas: all, hasNoArea: true, hiddenByDefault: hidden) == ["home", "tuit", "none"])
+    #expect(def.matches(area: "home", hiddenByDefault: hidden))
+    #expect(def.matches(area: nil, hiddenByDefault: hidden))
+    #expect(!def.matches(area: "security", hiddenByDefault: hidden))
+
+    // Toggling off #tuit yields "all except #tuit".
+    let noTuit = def.toggling("tuit", hiddenByDefault: hidden, allAreas: all, hasNoArea: true)
+    #expect(noTuit == .delta(include: [], exclude: ["tuit"]))
+    #expect(noTuit.queryParams() == ["exclude_area": "tuit"])
+    #expect(noTuit.matches(area: "home", hiddenByDefault: hidden))
+    #expect(!noTuit.matches(area: "tuit", hiddenByDefault: hidden))
+    #expect(!noTuit.matches(area: "security", hiddenByDefault: hidden))
+
+    // Toggling hidden #security on adds it alongside the rest.
+    let withSec = noTuit.toggling("security", hiddenByDefault: hidden, allAreas: all, hasNoArea: true)
+    #expect(withSec == .delta(include: ["security"], exclude: ["tuit"]))
+    #expect(withSec.queryParams() == ["include_area": "security", "exclude_area": "tuit"])
+    #expect(withSec.matches(area: "security", hiddenByDefault: hidden))
+
+    // Explicit single area + toggling another area + toggling everything off.
+    let onlySec = BrowseAreaFilter.only(["security"])
+    let secAndHome = onlySec.toggling("home", hiddenByDefault: hidden, allAreas: all, hasNoArea: true)
+    #expect(secAndHome == .only(["home", "security"]))
+    #expect(secAndHome.queryParams() == ["area": "home,security"])
+    let empty = onlySec.toggling("security", hiddenByDefault: hidden, allAreas: all, hasNoArea: true)
+    #expect(empty == .only([]))
+    #expect(empty.queryParams() == ["area": "-"])
+
+    // Deep link parsing for delta and multi-area URLs.
+    let server = "https://tuit.andrewgarrett.dev"
+    let deltaLink = DeepLink.parse(
+        try #require(URL(string: "https://tuit.andrewgarrett.dev/tasks?include_area=security&exclude_area=tuit")),
+        serverURL: server
+    )
+    #expect(deltaLink == .tasks(areaFilter: .delta(include: ["security"], exclude: ["tuit"]), state: nil, query: ""))
+    let multiLink = DeepLink.parse(
+        try #require(URL(string: "https://tuit.andrewgarrett.dev/tasks?area=home,security")),
+        serverURL: server
+    )
+    #expect(multiLink == .tasks(areaFilter: .only(["home", "security"]), state: nil, query: ""))
+}
+
+@Test func setAreaBodyEncodesExplicitNullWhenClearingUserOverride() throws {
+    let data = try API.encoder.encode(SetAreaBody(hiddenByDefault: nil, scope: "user"))
+    let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    #expect(json["hidden_by_default"] is NSNull)
+    #expect(json["scope"] as? String == "user")
+}

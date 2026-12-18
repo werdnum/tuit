@@ -69,9 +69,10 @@ struct NowScreen: View {
                 .font(.callout)
             }
         }
-        if !now.areas.isEmpty {
+        if !now.areas.isEmpty || area != nil {
+            let hidden = Set((now.hiddenByDefault ?? []) + (now.areaHidden == true ? [now.area].compactMap { $0 } : []))
             Section {
-                AreaChips(areas: now.areas, selected: $area)
+                AreaChips(areas: now.areas, hiddenAreas: hidden, selected: $area)
             }
             .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
             .listRowBackground(Color.clear)
@@ -265,6 +266,17 @@ struct NowScreen: View {
                         Label("Back to my list", systemImage: "list.bullet")
                     }
                 }
+                if let currentArea = now?.area, currentArea != "none" {
+                    let isHidden = now?.areaHidden == true
+                    Button {
+                        Task { await setAreaHidden(currentArea, hidden: !isHidden) }
+                    } label: {
+                        Label(
+                            isHidden ? "Show #\(currentArea) by default for me" : "Hide #\(currentArea) by default for me",
+                            systemImage: isHidden ? "eye" : "eye.slash"
+                        )
+                    }
+                }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
@@ -313,6 +325,19 @@ struct NowScreen: View {
         guard let api = session.api else { return }
         do {
             let _: NowView = try await api.post("/now/enough", EnoughBody(on: on))
+        } catch { self.error = session.handle(error) }
+        await load()
+    }
+
+    private func setAreaHidden(_ target: String, hidden: Bool) async {
+        guard let api = session.api else { return }
+        do {
+            let reply: AreaSettingReply = try await api.patch(
+                "/areas/\(target)",
+                SetAreaBody(hiddenByDefault: hidden, scope: "user")
+            )
+            try? session.offlineStore?.recordAreaSetting(reply.area)
+            session.bumpChangeTick()
         } catch { self.error = session.handle(error) }
         await load()
     }
@@ -381,14 +406,60 @@ struct TaskRow: View {
 
 struct AreaChips: View {
     let areas: [String]
+    let hiddenAreas: Set<String>
     @Binding var selected: String?
+
+    private var allNamed: [String] {
+        var set = Set(areas)
+        if let selected, selected != "none" { set.insert(selected) }
+        return set.sorted()
+    }
+
+    private var visibleAreas: [String] { allNamed.filter { !hiddenAreas.contains($0) } }
+    private var moreAreas: [String] { allNamed.filter { hiddenAreas.contains($0) } }
+    private var activeMoreArea: String? {
+        guard let selected, hiddenAreas.contains(selected) else { return nil }
+        return selected
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 chip("All", on: selected == nil) { selected = nil }
-                ForEach(areas, id: \.self) { a in
+                ForEach(visibleAreas, id: \.self) { a in
                     chip("#\(a)", on: selected == a) { selected = selected == a ? nil : a }
+                }
+                if selected == "none" {
+                    chip("no area", on: true) { selected = nil }
+                }
+                if !moreAreas.isEmpty {
+                    Menu {
+                        ForEach(moreAreas, id: \.self) { a in
+                            let on = selected == a
+                            Button {
+                                selected = on ? nil : a
+                            } label: {
+                                if on {
+                                    Label("#\(a)", systemImage: "checkmark")
+                                } else {
+                                    Text("#\(a)")
+                                }
+                            }
+                            .accessibilityIdentifier("area-more-\(a)")
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(activeMoreArea.map { "More · #\($0)" } ?? "More")
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(activeMoreArea != nil ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: Capsule())
+                        .foregroundStyle(activeMoreArea != nil ? .white : .primary)
+                    }
+                    .accessibilityIdentifier("area-chip-more")
                 }
             }
             .padding(.horizontal, 20)

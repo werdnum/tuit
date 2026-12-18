@@ -6,8 +6,16 @@ import SwiftUI
 enum DeepLink: Equatable, Sendable {
     case now(area: String?)
     case capture(area: String?)
-    case tasks(area: String?, state: BrowseState?, query: String)
+    case tasks(areaFilter: BrowseAreaFilter, state: BrowseState?, query: String)
     case task(String)
+
+    static func tasks(area: String?, state: BrowseState?, query: String) -> DeepLink {
+        let filter: BrowseAreaFilter = area.flatMap { raw -> BrowseAreaFilter? in
+            let normalized = normalizeAreaFilter(raw)
+            return normalized.isEmpty ? nil : .only([normalized])
+        } ?? .default
+        return .tasks(areaFilter: filter, state: state, query: query)
+    }
 
     static func parse(_ url: URL, serverURL: String) -> DeepLink? {
         guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: true),
@@ -16,10 +24,18 @@ enum DeepLink: Equatable, Sendable {
         let queryValue: (String) -> String? = { name in
             queryItems.first(where: { $0.name == name })?.value
         }
+        let queryValues: (String) -> [String] = { name in
+            queryItems.filter { $0.name == name }.compactMap(\.value)
+        }
         let area = queryValue("area").flatMap { raw -> String? in
             let normalized = normalizeAreaFilter(raw)
             return normalized.isEmpty ? nil : normalized
         }
+        let areaFilter = BrowseAreaFilter.parse(
+            areaValues: queryValues("area"),
+            includeValues: queryValues("include_area"),
+            excludeValues: queryValues("exclude_area")
+        )
         let state = queryValue("state").flatMap {
             BrowseState(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         }
@@ -31,7 +47,7 @@ enum DeepLink: Equatable, Sendable {
             switch host {
             case "tasks":
                 if segments.isEmpty {
-                    return .tasks(area: area, state: state, query: query)
+                    return .tasks(areaFilter: areaFilter, state: state, query: query)
                 }
                 if segments.count == 1, Self.isSafeTaskID(segments[0]) {
                     return .task(segments[0])
@@ -67,7 +83,7 @@ enum DeepLink: Equatable, Sendable {
         case 1:
             switch path[0] {
             case "tasks", "search":
-                return .tasks(area: area, state: state, query: query)
+                return .tasks(areaFilter: areaFilter, state: state, query: query)
             default:
                 return nil
             }
@@ -115,7 +131,9 @@ final class AppNavigation {
     /// Bumped when a widget deep link asks to focus the quick-capture field on Now.
     var captureFocusTick = 0
     var tasksPath: [String] = []
-    var tasksArea: String? = nil
+    var tasksAreaFilter: BrowseAreaFilter = .default
+    /// Single explicit area when browsing one area; nil otherwise.
+    var tasksArea: String? { tasksAreaFilter.singleExplicitArea }
     /// Explicit state tapped by the user; nil means active when browsing and all when searching.
     var tasksExplicitState: BrowseState? = nil
     var tasksQuery = ""
@@ -137,10 +155,15 @@ final class AppNavigation {
     }
 
     func browseTasks(area: String?, state: BrowseState? = nil, query: String = "") {
-        tasksArea = area.flatMap { raw -> String? in
+        let filter: BrowseAreaFilter = area.flatMap { raw -> BrowseAreaFilter? in
             let normalized = normalizeAreaFilter(raw)
-            return normalized.isEmpty ? nil : normalized
-        }
+            return normalized.isEmpty ? nil : .only([normalized])
+        } ?? .default
+        browseTasks(areaFilter: filter, state: state, query: query)
+    }
+
+    func browseTasks(areaFilter: BrowseAreaFilter, state: BrowseState? = nil, query: String = "") {
+        tasksAreaFilter = areaFilter
         tasksExplicitState = state
         tasksQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         tasksPath = []
@@ -175,8 +198,8 @@ final class AppNavigation {
             openNow(area: area)
         case .capture(let area):
             openCapture(area: area)
-        case .tasks(let area, let state, let query):
-            browseTasks(area: area, state: state, query: query)
+        case .tasks(let areaFilter, let state, let query):
+            browseTasks(areaFilter: areaFilter, state: state, query: query)
         case .task(let id):
             openTask(id, pushInCurrentTab: pushInCurrentTab)
         }
@@ -380,6 +403,13 @@ struct SettingsScreen: View {
             }
             OfflineChangesSection()
             Section {
+                NavigationLink("Areas") {
+                    AreaSettingsScreen()
+                }
+            } footer: {
+                Text("Choose which areas are hidden by default for you or for everyone.")
+            }
+            Section {
                 Button("Sign out", role: .destructive) { confirming = true }
             }
         }
@@ -394,6 +424,145 @@ struct SettingsScreen: View {
                     await session.signOut()
                 }
             }
+        }
+    }
+}
+
+struct AreaSettingsScreen: View {
+    @Environment(Session.self) private var session
+    @State private var areas: [AreaSetting] = []
+    @State private var loaded = false
+    @State private var busy = false
+    @State private var error: String?
+
+    private enum PersonalChoice: String, Hashable {
+        case inherit, show, hide
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Areas hidden by default stay out of Now and start off in the More menu on Tasks. Each area has a household default that you can override just for yourself.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            if loaded, areas.isEmpty {
+                Section {
+                    Text("No areas yet. Tag a task with #area to create one.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            ForEach(areas) { setting in
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("For you").font(.caption).foregroundStyle(.secondary)
+                        Picker("For you", selection: personalBinding(for: setting)) {
+                            Text("Default (\(setting.householdHidden ? "Hidden" : "Shown"))").tag(PersonalChoice.inherit)
+                            Text("Show").tag(PersonalChoice.show)
+                            Text("Hide").tag(PersonalChoice.hide)
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(busy || session.offlineStore?.offline == true)
+                    }
+                    .padding(.vertical, 2)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Default for everyone").font(.caption).foregroundStyle(.secondary)
+                        Picker("Default for everyone", selection: householdBinding(for: setting)) {
+                            Text("Show").tag(false)
+                            Text("Hide").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(busy || session.offlineStore?.offline == true)
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    HStack {
+                        Text("#\(setting.area)")
+                        Spacer()
+                        Text(setting.hiddenByDefault ? "Hidden for you" : "Shown for you")
+                            .font(.caption)
+                            .textCase(nil)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Areas")
+        .safeAreaInset(edge: .top) { OfflineBanner() }
+        .refreshable { await load() }
+        .task { await load() }
+        .errorBanner($error)
+    }
+
+    private func personalBinding(for setting: AreaSetting) -> Binding<PersonalChoice> {
+        let current: PersonalChoice = switch setting.userHiddenByDefault {
+        case nil: .inherit
+        case false: .show
+        case true: .hide
+        }
+        return Binding(
+            get: { current },
+            set: { next in
+                guard next != current else { return }
+                let hidden: Bool? = switch next {
+                case .inherit: nil
+                case .show: false
+                case .hide: true
+                }
+                Task { await save(area: setting.area, hiddenByDefault: hidden, scope: "user") }
+            }
+        )
+    }
+
+    private func householdBinding(for setting: AreaSetting) -> Binding<Bool> {
+        Binding(
+            get: { setting.householdHidden },
+            set: { next in
+                guard next != setting.householdHidden else { return }
+                Task { await save(area: setting.area, hiddenByDefault: next, scope: "default") }
+            }
+        )
+    }
+
+    private func load() async {
+        guard let api = session.api else { return }
+        if let data = session.offlineStore?.cached("/areas", query: ["all": "1"]),
+           let cached = try? API.decoder.decode(AreaSettingsList.self, from: data) {
+            areas = cached.areas
+            loaded = true
+        }
+        do {
+            let reply: AreaSettingsList = try await api.get("/areas", query: ["all": "1"])
+            areas = reply.areas
+            error = nil
+            loaded = true
+        } catch is CancellationError {
+            return
+        } catch {
+            self.error = session.handle(error)
+        }
+    }
+
+    private func save(area: String, hiddenByDefault: Bool?, scope: String) async {
+        guard let api = session.api else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let reply: AreaSettingReply = try await api.patch(
+                "/areas/\(area)",
+                SetAreaBody(hiddenByDefault: hiddenByDefault, scope: scope)
+            )
+            try? session.offlineStore?.recordAreaSetting(reply.area)
+            if let i = areas.firstIndex(where: { $0.area == reply.area.area }) {
+                areas[i] = reply.area
+            } else {
+                areas.append(reply.area)
+                areas.sort { $0.area < $1.area }
+            }
+            error = nil
+            session.bumpChangeTick()
+        } catch {
+            self.error = session.handle(error)
         }
     }
 }

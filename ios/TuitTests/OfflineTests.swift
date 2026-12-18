@@ -238,6 +238,41 @@ struct OfflineTests {
 
         let searchByNote = try API.decoder.decode(BrowseView.self, from: #require(store.cached("/browse", query: ["q": "NO ANSWER", "state": "waiting"])))
         #expect(searchByNote.items.map(\.id) == [waitingView.task.id])
+
+        // Exclude one area ("all except home") and respect cached hidden_by_default areas offline.
+        let exceptHome = try API.decoder.decode(BrowseView.self, from: #require(store.cached("/browse", query: ["exclude_area": "home"])))
+        #expect(exceptHome.items.map(\.id).sorted() == ["sec-open", "untagged"])
+        #expect(exceptHome.isDefaultAreas == false)
+
+        let settings = AreaSettingsList(areas: [
+            AreaSetting(area: "security", hiddenByDefault: true, defaultHiddenByDefault: true, userHiddenByDefault: nil)
+        ])
+        try store.save(try API.encoder.encode(settings), path: "/areas", query: ["all": "1"])
+        let defaultWithHidden = try API.decoder.decode(BrowseView.self, from: #require(store.cached("/browse")))
+        #expect(defaultWithHidden.hiddenByDefault == ["security"])
+        #expect(defaultWithHidden.items.map(\.id).sorted() == [waitingView.task.id, "untagged"].sorted())
+
+        let includeHidden = try API.decoder.decode(BrowseView.self, from: #require(store.cached("/browse", query: ["include_area": "security"])))
+        #expect(includeHidden.items.map(\.id).sorted() == [waitingView.task.id, "sec-open", "untagged"].sorted())
+
+        // Recording an acknowledged area-setting change updates cached settings and drops stale browse snapshots.
+        try store.save(try API.encoder.encode(defaultWithHidden), path: "/browse")
+        try store.recordAreaSetting(AreaSetting(area: "security", hiddenByDefault: false, defaultHiddenByDefault: true, userHiddenByDefault: false))
+        let afterUnhide = try API.decoder.decode(BrowseView.self, from: #require(store.cached("/browse")))
+        #expect(afterUnhide.hiddenByDefault == [])
+        #expect(afterUnhide.items.map(\.id).sorted() == [waitingView.task.id, "sec-open", "untagged"].sorted())
+
+        // A newer /now snapshot overrides an older /areas snapshot when synthesizing offline browse.
+        let newerNow = NowView(
+            date: "2026-09-30", area: nil, areas: ["home", "security"],
+            hiddenByDefault: ["home"],
+            plan: [], newItems: [], also: [], moreCount: 0, urgent: [],
+            enoughUntil: nil, waitingCount: 0, restingCount: 0, away: nil
+        )
+        try store.save(try API.encoder.encode(newerNow), path: "/now")
+        let fromNewerNow = try API.decoder.decode(BrowseView.self, from: #require(store.cached("/browse")))
+        #expect(fromNewerNow.hiddenByDefault == ["home"])
+        #expect(fromNewerNow.items.map(\.id).sorted() == ["sec-open", "untagged"].sorted())
     }
 
     @Test func refreshedTaskListDropsStaleBrowseSnapshots() throws {

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Everything you can see — regardless of whose turn it is, snooze, resting, or hidden-by-default
-/// areas — filterable by state, area, and search text, paged 50 at a time.
+/// Everything you can see — regardless of whose turn it is, snooze, or resting — filterable by
+/// state, on/off area chips (with hidden-by-default areas tucked into More), and search text,
+/// paged 50 at a time.
 struct TasksScreen: View {
     @Environment(Session.self) private var session
     @Environment(AppNavigation.self) private var navigation
@@ -20,27 +21,50 @@ struct TasksScreen: View {
         navigation.tasksExplicitState ?? (trimmedQuery.isEmpty ? .active : .all)
     }
 
-    private var selectedArea: String? { navigation.tasksArea }
+    private var areaFilter: BrowseAreaFilter { navigation.tasksAreaFilter }
+    private var singleArea: String? { areaFilter.singleExplicitArea }
+    private var hiddenSet: Set<String> { Set(result?.hiddenByDefault ?? []) }
 
     private var namedAreas: [String] {
-        var list = result?.areas ?? []
-        if let selected = selectedArea, selected != "none", !list.contains(selected) {
-            list.append(selected)
-            list.sort()
+        var set = Set(result?.areas ?? [])
+        switch areaFilter {
+        case .only(let areas):
+            for a in areas where a != "none" { set.insert(a) }
+        case .delta(let include, let exclude):
+            for a in include where a != "none" { set.insert(a) }
+            for a in exclude where a != "none" { set.insert(a) }
         }
-        return list
-    }
-
-    private var showAreaChips: Bool {
-        !namedAreas.isEmpty || selectedArea != nil
+        return set.sorted()
     }
 
     private var showNoAreaChip: Bool {
-        (result?.hasNoArea ?? false) || selectedArea == "none"
+        if result?.hasNoArea == true { return true }
+        switch areaFilter {
+        case .only(let areas): return areas.contains("none")
+        case .delta(_, let exclude): return exclude.contains("none")
+        }
+    }
+
+    private var selectedAreas: Set<String> {
+        areaFilter.selectedAreas(allAreas: namedAreas, hasNoArea: showNoAreaChip, hiddenByDefault: hiddenSet)
+    }
+
+    private var visibleAreas: [String] { namedAreas.filter { !hiddenSet.contains($0) } }
+    private var moreAreas: [String] { namedAreas.filter { hiddenSet.contains($0) } }
+
+    private var showAreaChips: Bool {
+        !namedAreas.isEmpty || showNoAreaChip
     }
 
     private var inSuffix: String {
-        selectedArea.map { " in \(areaDisplayName($0))" } ?? ""
+        if let area = singleArea {
+            return " in \(areaDisplayName(area))"
+        }
+        if case .delta(let include, let exclude) = areaFilter, include.isEmpty, !exclude.isEmpty {
+            let names = exclude.sorted().map { areaDisplayName($0) }.joined(separator: ", ")
+            return " (except \(names))"
+        }
+        return ""
     }
 
     private var sectionHeader: String {
@@ -60,7 +84,7 @@ struct TasksScreen: View {
     }
 
     private var filterKey: String {
-        "\(navigation.tasksExplicitState?.rawValue ?? "")|\(navigation.tasksArea ?? "")|\(navigation.tasksQuery)|\(navigation.tasksBrowseTick)"
+        "\(navigation.tasksExplicitState?.rawValue ?? "")|\(areaFilter.cacheKey)|\(navigation.tasksQuery)|\(navigation.tasksBrowseTick)"
     }
 
     var body: some View {
@@ -74,9 +98,25 @@ struct TasksScreen: View {
                     }
                     if showAreaChips {
                         BrowseAreaChips(
-                            areas: namedAreas,
+                            visibleAreas: visibleAreas,
+                            moreAreas: moreAreas,
                             hasNoArea: showNoAreaChip,
-                            selected: $navigation.tasksArea
+                            selected: selectedAreas,
+                            isDefault: areaFilter.isDefault,
+                            onToggle: { target in
+                                navigation.tasksAreaFilter = areaFilter.toggling(
+                                    target,
+                                    hiddenByDefault: hiddenSet,
+                                    allAreas: namedAreas,
+                                    hasNoArea: showNoAreaChip
+                                )
+                            },
+                            onOnly: { target in
+                                navigation.tasksAreaFilter = .only([target])
+                            },
+                            onReset: {
+                                navigation.tasksAreaFilter = .default
+                            }
                         )
                     }
                 }
@@ -86,11 +126,22 @@ struct TasksScreen: View {
 
             Section {
                 if loaded, items.isEmpty {
-                    Text(emptyMessage).foregroundStyle(.secondary)
+                    if selectedAreas.isEmpty, !areaFilter.isDefault {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("No areas selected.").foregroundStyle(.secondary)
+                            Button("Reset areas") {
+                                navigation.tasksAreaFilter = .default
+                            }
+                            .accessibilityIdentifier("tasks-reset-areas")
+                        }
+                        .padding(.vertical, 2)
+                    } else {
+                        Text(emptyMessage).foregroundStyle(.secondary)
+                    }
                 }
                 ForEach(items) { item in
                     NavigationLink(value: item.task.id) {
-                        BrowseTaskRow(item: item, showArea: selectedArea == nil)
+                        BrowseTaskRow(item: item, showArea: singleArea == nil)
                     }
                     .contextMenu { TaskShareButton(task: item.task) }
                 }
@@ -107,11 +158,11 @@ struct TasksScreen: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(selectedArea.map { "Tasks · \(areaDisplayName($0))" } ?? "Tasks")
+        .navigationTitle(singleArea.map { "Tasks · \(areaDisplayName($0))" } ?? "Tasks")
         .safeAreaInset(edge: .top) { OfflineBanner() }
         .searchable(
             text: $navigation.tasksQuery,
-            prompt: selectedArea.map { "Search in \(areaDisplayName($0))…" } ?? "Titles, briefs, notes…"
+            prompt: singleArea.map { "Search in \(areaDisplayName($0))…" } ?? "Titles, briefs, notes…"
         )
         .task(id: filterKey) {
             limit = Self.pageSize
@@ -130,7 +181,7 @@ struct TasksScreen: View {
         var q: [String: String] = [:]
         if !trimmedQuery.isEmpty { q["q"] = trimmedQuery }
         if let explicit = navigation.tasksExplicitState { q["state"] = explicit.rawValue }
-        if let area = selectedArea { q["area"] = area }
+        for (k, v) in areaFilter.queryParams() { q[k] = v }
         if limit != Self.pageSize { q["limit"] = String(limit) }
         return q
     }
@@ -160,10 +211,13 @@ struct TasksScreen: View {
     private func loadFallback(api: API) async {
         var q: [String: String] = ["state": effectiveState.rawValue]
         if !trimmedQuery.isEmpty { q["q"] = trimmedQuery }
-        if let area = selectedArea { q["area"] = area }
+        if let area = singleArea { q["area"] = area }
         do {
             let list: TaskList = try await api.get("/tasks", query: q)
-            let matched = list.matching(state: effectiveState.rawValue, area: selectedArea)
+            let hidden = hiddenSet
+            let matched = list.tasks.filter {
+                $0.matches(state: effectiveState.rawValue) && areaFilter.matches(area: $0.area, hiddenByDefault: hidden)
+            }
             let ordered = matched.sorted { a, b in
                 if a.isClosed != b.isClosed { return !a.isClosed }
                 if a.isClosed { return (a.closedAt ?? a.updatedAt) > (b.closedAt ?? b.updatedAt) }
@@ -172,22 +226,26 @@ struct TasksScreen: View {
             let page = ordered.prefix(limit).map { BrowseItem(task: $0, status: nil) }
             let areas: [String]
             let hasNoArea: Bool
-            if let prior = result, selectedArea != nil || !trimmedQuery.isEmpty {
+            if let prior = result, !areaFilter.isDefault || !trimmedQuery.isEmpty {
                 areas = prior.areas
                 hasNoArea = prior.hasNoArea
             } else {
                 areas = Array(Set(matched.compactMap(\.area))).sorted()
                 hasNoArea = matched.contains { $0.area == nil }
             }
+            let selected = areaFilter.selectedAreas(allAreas: areas, hasNoArea: hasNoArea, hiddenByDefault: hidden).sorted()
             result = BrowseView(
                 state: effectiveState.rawValue,
-                area: selectedArea,
+                area: singleArea,
                 q: trimmedQuery,
                 items: Array(page),
                 total: ordered.count,
                 moreCount: max(0, ordered.count - page.count),
                 areas: areas,
-                hasNoArea: hasNoArea
+                hasNoArea: hasNoArea,
+                hiddenByDefault: Array(hidden).sorted(),
+                selectedAreas: selected,
+                isDefaultAreas: areaFilter.isDefault
             )
             error = nil
             loaded = true
@@ -238,23 +296,75 @@ struct StateChips: View {
 }
 
 struct BrowseAreaChips: View {
-    let areas: [String]
+    let visibleAreas: [String]
+    let moreAreas: [String]
     let hasNoArea: Bool
-    @Binding var selected: String?
+    let selected: Set<String>
+    let isDefault: Bool
+    let onToggle: (String) -> Void
+    let onOnly: (String) -> Void
+    let onReset: () -> Void
+
+    private var activeMoreCount: Int {
+        moreAreas.filter { selected.contains($0) }.count
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip("All areas", on: selected == nil, id: "area-chip-all") { selected = nil }
-                ForEach(areas, id: \.self) { a in
-                    chip("#\(a)", on: selected == a, id: "area-chip-\(a)") {
-                        selected = selected == a ? nil : a
+                ForEach(visibleAreas, id: \.self) { a in
+                    chip("#\(a)", on: selected.contains(a), id: "area-chip-\(a)") {
+                        onToggle(a)
+                    }
+                    .contextMenu {
+                        Button("Only #\(a)") { onOnly(a) }
                     }
                 }
                 if hasNoArea {
-                    chip("No area", on: selected == "none", id: "area-chip-none") {
-                        selected = selected == "none" ? nil : "none"
+                    chip("No area", on: selected.contains("none"), id: "area-chip-none") {
+                        onToggle("none")
                     }
+                    .contextMenu {
+                        Button("Only No area") { onOnly("none") }
+                    }
+                }
+                if !moreAreas.isEmpty {
+                    Menu {
+                        ForEach(moreAreas, id: \.self) { a in
+                            let on = selected.contains(a)
+                            Button {
+                                onToggle(a)
+                            } label: {
+                                if on {
+                                    Label("#\(a)", systemImage: "checkmark")
+                                } else {
+                                    Text("#\(a)")
+                                }
+                            }
+                            .accessibilityIdentifier("area-more-\(a)")
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(activeMoreCount > 0 ? "More (\(activeMoreCount))" : "More")
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(activeMoreCount > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: Capsule())
+                        .foregroundStyle(activeMoreCount > 0 ? .white : .primary)
+                    }
+                    .accessibilityIdentifier("area-chip-more")
+                }
+                if !isDefault {
+                    Button("Reset") { onReset() }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.tint)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("area-chip-reset")
                 }
             }
             .padding(.horizontal, 20)
@@ -268,7 +378,7 @@ struct BrowseAreaChips: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .background(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: Capsule())
-                .foregroundStyle(on ? .white : .primary)
+                .foregroundStyle(on ? .white : .secondary)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(id)

@@ -212,9 +212,41 @@ fieldset.plain { border: 0; margin: 0; padding: 0; }
 .badge.area { text-transform: none; letter-spacing: 0; font-weight: 500; }
 a.badge.area { color: var(--accent); }
 .chips { display: flex; gap: 8px; overflow-x: auto; margin: 10px 0 2px; padding-bottom: 2px; scrollbar-width: none; }
-.chips a { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 18px;
-  background: var(--card); color: var(--text); text-decoration: none; font-size: 15px; }
-.chips a[aria-current=true] { background: var(--accent); color: #fff; }
+.chips-bar { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; padding-bottom: 2px; }
+.chips-scroll { display: flex; gap: 8px; overflow-x: auto; flex: 1; min-width: 0; scrollbar-width: none; }
+.chips a, .chips-scroll a, .chip-more > summary {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 14px; border-radius: 18px;
+  background: var(--card); color: var(--text); text-decoration: none; font-size: 15px;
+}
+.chips a[aria-current=true], .chips-scroll a[aria-current=true],
+.chips-scroll a[aria-pressed=true], .chip-more > summary[data-active=true] {
+  background: var(--accent); color: var(--on-accent);
+}
+.chips-scroll a[aria-pressed=false] { color: var(--muted); }
+.chips-scroll a.chip-reset { background: transparent; color: var(--accent); padding: 0 10px; font-weight: 500; }
+.chip-more { flex: none; position: relative; }
+.chip-more > summary { list-style: none; cursor: pointer; user-select: none; }
+.chip-more > summary::-webkit-details-marker { display: none; }
+.chip-more > summary::after { content: "▾"; font-size: 12px; opacity: 0.75; }
+.chip-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); min-width: 190px; max-width: min(260px, calc(100vw - 32px));
+  background: var(--card); border: 0.5px solid var(--line); border-radius: 12px; padding: 4px 0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16); z-index: 30;
+}
+.chip-menu a {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 40px; padding: 6px 14px; color: var(--text); text-decoration: none; font-size: 15px;
+}
+.chip-menu a:hover, .chip-menu a:active { background: var(--seg-track); }
+.chip-menu a[aria-pressed=true], .chip-menu a[aria-current=true] { color: var(--accent); font-weight: 600; }
+.chip-menu .chip-check { font-size: 14px; color: var(--accent); min-width: 16px; text-align: right; }
+.chip-menu .chip-sep { height: 0.5px; background: var(--line); margin: 4px 0; }
+.chip-menu a.chip-manage { color: var(--muted); font-size: 14px; }
+.area-setting { display: grid; gap: 10px; padding: 14px 16px; }
+.area-setting + .area-setting { border-top: 0.5px solid var(--line); }
+.area-setting-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.area-setting-row { display: grid; gap: 4px; }
+.area-setting-row > span { font-size: 13px; color: var(--muted); }
 .next { font-size: 17px; }
 .status { color: var(--muted); font-size: 15px; }
 .status.urgent { color: var(--urgent); font-weight: 600; }
@@ -635,6 +667,15 @@ document.addEventListener("click", async (e) => {
   }
 });
 document.addEventListener("DOMContentLoaded", () => { pushInit(); });
+document.addEventListener("click", (e) => {
+  for (const d of document.querySelectorAll("details.chip-more[open]")) {
+    if (!d.contains(e.target)) d.open = false;
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  for (const d of document.querySelectorAll("details.chip-more[open]")) d.open = false;
+});
 
 // Google Drive picker on the task page, when configured. Google's scripts load only once
 // someone opens the sheet holding the button, and the Drive token lives in this page's memory.

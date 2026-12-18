@@ -1,6 +1,6 @@
 import { expect, nowRow, rows, test } from "./fixtures.ts";
 
-test("Tasks tab browses all tasks regardless of assignee or hidden area, with area, state and search filters", async ({
+test("Tasks tab toggles areas on/off, tucks hidden-by-default areas into More, and supports state and search filters", async ({
   page,
   signIn,
   alexApi,
@@ -31,19 +31,46 @@ test("Tasks tab browses all tasks regardless of assignee or hidden area, with ar
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Tasks" }).click();
   await expect(page).toHaveURL(/\/tasks$/);
 
+  // Default Tasks excludes hidden-by-default #security (4 non-hidden active tasks).
   const taskRows = rows(page, "Tasks");
-  await expect(taskRows).toHaveCount(5);
-  await expect(taskRows.filter({ hasText: "Bump openssl" })).toContainText("next: agent:claude");
+  await expect(taskRows).toHaveCount(4);
+  await expect(taskRows.filter({ hasText: "Bump openssl" })).toHaveCount(0);
   await expect(taskRows.filter({ hasText: "Choose hallway paint" })).toContainText("next: Sam");
   await expect(taskRows.filter({ hasText: "Plumber quote" })).toContainText("waiting");
   await expect(taskRows.filter({ hasText: "Patch curl" })).toHaveCount(0);
 
-  // Filter by hidden area #security -> shows agent's task.
-  await page
-    .getByRole("navigation", { name: "Areas" })
-    .getByRole("link", { name: "#security" })
-    .click();
-  await expect(page).toHaveURL(/\/tasks\?area=security$/);
+  // Toggle #home OFF -> shows "all except #home" (Review PR + Untagged errand).
+  const homeChip = page.locator("[data-areas] .chips-scroll a", { hasText: "#home" });
+  await expect(homeChip).toHaveAttribute("aria-pressed", "true");
+  await homeChip.click();
+  await expect(page).toHaveURL(/\/tasks\?exclude_area=home$/);
+  await expect(page.locator("[data-areas] .chips-scroll a", { hasText: "#home" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(rows(page, "Tasks")).toHaveCount(2);
+  await expect(rows(page, "Tasks").filter({ hasText: "Review PR" })).toBeVisible();
+  await expect(rows(page, "Tasks").filter({ hasText: "Untagged errand" })).toBeVisible();
+  await expect(rows(page, "Tasks").filter({ hasText: "Choose hallway paint" })).toHaveCount(0);
+
+  // Also toggle hidden #security ON from the More dropdown -> shows tuit + no area + security.
+  await page.locator("[data-areas-more] > summary").click();
+  await page.locator("[data-areas-more] .chip-menu a", { hasText: "#security" }).click();
+  await expect(page).toHaveURL(/include_area=security/);
+  await expect(page).toHaveURL(/exclude_area=home/);
+  await expect(page.locator("[data-areas-more] > summary")).toContainText("More (1)");
+  await expect(rows(page, "Tasks")).toHaveCount(3);
+  await expect(rows(page, "Tasks").filter({ hasText: "Bump openssl" })).toContainText(
+    "next: agent:claude",
+  );
+
+  // Reset restores defaults.
+  await page.locator("[data-areas-reset]").click();
+  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(rows(page, "Tasks")).toHaveCount(4);
+
+  // Direct single-area link (?area=security) selects only #security, even though it is hidden by default.
+  await page.goto("/tasks?area=security");
   await expect(rows(page, "Tasks")).toHaveCount(1);
   await expect(rows(page, "Tasks").filter({ hasText: "Bump openssl" })).toBeVisible();
 
@@ -59,22 +86,10 @@ test("Tasks tab browses all tasks regardless of assignee or hidden area, with ar
   await page.getByRole("navigation", { name: "State" }).getByRole("link", { name: "All" }).click();
   await expect(rows(page, "Tasks")).toHaveCount(2);
 
-  // Filter to No area in Active state.
+  // Explicitly selected Active state persists across area toggles and search.
   await page
     .getByRole("navigation", { name: "State" })
     .getByRole("link", { name: "Active" })
-    .click();
-  await page
-    .getByRole("navigation", { name: "Areas" })
-    .getByRole("link", { name: "No area" })
-    .click();
-  await expect(rows(page, "Tasks")).toHaveCount(1);
-  await expect(rows(page, "Tasks").filter({ hasText: "Untagged errand" })).toBeVisible();
-
-  // Explicitly selected Active state persists across area switches and search.
-  await page
-    .getByRole("navigation", { name: "Areas" })
-    .getByRole("link", { name: "#security" })
     .click();
   await expect(page).toHaveURL(/state=active/);
   await page.getByRole("searchbox", { name: "Search" }).fill("curl");

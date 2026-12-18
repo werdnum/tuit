@@ -57,8 +57,9 @@ from others, and a household queue shows each viewer only what that viewer may s
 - **area** is which part of life a task belongs to (`home`, `tuit`, `cluster`): one optional
   lowercase word. It is deliberately flat and single — not a project hierarchy, and not a tag
   set — so "show me the Tuit stuff" has one exact answer. A capture that starts or ends with
-  `#word` files the task there. An area can be **hidden by default** (a household-wide setting, for
-  an area a machine fills, such as vulnerability tasks): see *Now* below.
+  `#word` files the task there. An area can be **hidden by default** (a household default per area
+  that each person can override for themselves, e.g. hiding a machine-filled area or an area that is
+  mostly one person's from everyone else without making it private): see *Now* and *Tasks* below.
 - **parts**: a task can be broken into parts, one level deep. The parent is the outcome ("Europe
   trip booked"); each part is a step that shows up on its own, labelled with its parent. While
   any part is open or waiting, the parent is held out of Now (computed, not a state); when the
@@ -400,11 +401,16 @@ someone else holds the next action, because a commitment stays theirs.
   `area_other_count` — active tasks in that area assigned to others or agents, waiting, snoozed or
   resting — and links directly to `/tasks?area=<area>` to browse them all.
 - **Tasks (`/tasks`, also `/search`)** is the browse-and-search view of everything visible to the
-  person, regardless of whose turn it is, snooze, resting, or hidden-by-default areas. It filters by
-  state (`Active`, `Open`, `Waiting`, `Closed`, `All`), area (including `No area`), and text.
-- **Areas hidden by default** stay out of Now and out of every queue that doesn't name them in
-  `areas`; naming the area (narrowing Now to it, or a queue that lists it) shows them as usual, and
-  general browsing (`/tasks` and `/queues/open`) always includes them.
+  person, regardless of whose turn it is, snooze, or resting. It filters by state (`Active`,
+  `Open`, `Waiting`, `Closed`, `All`), text, and **on/off area toggles** (so you can turn off one
+  area to see "all except X"). Areas hidden by default for the person start off and live in a
+  **More** dropdown where they can be toggled on at any time.
+- **Areas hidden by default** are resolved per person with a household default per area: each area
+  has a default (shown unless changed), and any person can override it just for themselves (or
+  clear their override back to the area default). Hidden areas stay out of Now, out of every queue
+  that doesn't name them in `areas`, and start off in the **More** dropdown on Now and Tasks;
+  naming or toggling the area on shows them as usual, and `/queues/open` ("Everything open") still
+  includes them.
   Their tasks never join the day's plan. Urgent ones still show in the urgent list, because urgent
   items always show. Unnarrowed Now carries one line per hidden area with tasks that would
   otherwise be there ("#security: 14 hidden, oldest 41d", the age being how long the oldest has

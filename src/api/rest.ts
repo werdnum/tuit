@@ -1,7 +1,7 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import { nowLimit, parseBrowseState } from "../domain/board.ts";
+import { nowLimit, parseBrowseAreaFilter, parseBrowseState } from "../domain/board.ts";
 import { ForbiddenError, NotFoundError, ValidationError } from "../domain/errors.ts";
 import { ZONE } from "../domain/time.ts";
 import {
@@ -87,9 +87,13 @@ export function restApi(app: App): Hono<AuthEnv> {
     const p = c.get("principal");
     const q = c.req.query("q");
     const state = parseBrowseState(c.req.query("state"));
-    const area = (c.req.query("area") ?? "").trim() || null;
+    const areaFilter = parseBrowseAreaFilter({
+      area: c.req.queries("area"),
+      include_area: c.req.queries("include_area"),
+      exclude_area: c.req.queries("exclude_area"),
+    });
     const limit = nowLimit(c.req.query("limit"));
-    const result = await board.browse(p, { q, state, area, limit });
+    const result = await board.browse(p, { q, state, areaFilter, limit });
     return c.json({
       state: result.state,
       area: result.area,
@@ -102,6 +106,9 @@ export function restApi(app: App): Hono<AuthEnv> {
       more_count: result.more_count,
       areas: result.areas,
       has_no_area: result.has_no_area,
+      hidden_by_default: result.hidden_by_default,
+      selected_areas: result.selected_areas,
+      is_default_areas: result.is_default_areas,
     });
   });
 
@@ -289,10 +296,20 @@ export function restApi(app: App): Hono<AuthEnv> {
     return c.json(t ? await board.view(p, t.id) : { task: null });
   });
 
-  api.get("/areas", async (c) => c.json({ areas: await board.areaSettings(c.get("principal")) }));
+  api.get("/areas", async (c) =>
+    c.json({
+      areas: await board.areaSettings(c.get("principal"), {
+        includeAll: c.req.query("all") === "1",
+      }),
+    }),
+  );
   api.patch("/areas/:area", async (c) => {
     const input = z
-      .object({ hidden_by_default: z.boolean(), idempotency_key: z.string().max(200).optional() })
+      .object({
+        hidden_by_default: z.boolean().nullable(),
+        scope: z.enum(["user", "default"]).optional(),
+        idempotency_key: z.string().max(200).optional(),
+      })
       .strict()
       .parse(await body(c));
     return c.json({ area: await board.setArea(c.get("principal"), c.req.param("area"), input) });

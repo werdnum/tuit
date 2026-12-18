@@ -6,7 +6,12 @@ import { html } from "hono/html";
 import { ZodError, z } from "zod";
 import { type AuthEnv, safeNext } from "../api/auth.ts";
 import type { App } from "../app.ts";
-import { NOW_PAGE_SIZE, nowLimit, parseBrowseState } from "../domain/board.ts";
+import {
+  NOW_PAGE_SIZE,
+  nowLimit,
+  parseBrowseAreaFilter,
+  parseBrowseState,
+} from "../domain/board.ts";
 import { ConflictError, DomainError, NotFoundError, ValidationError } from "../domain/errors.ts";
 import { visibleSql } from "../domain/tasks.ts";
 import { type Principal, PriorityInput, splitAreaTag, type Task } from "../domain/types.ts";
@@ -18,6 +23,7 @@ import { liveStream } from "./live.ts";
 import { taskIdCandidates } from "./markdown.ts";
 import {
   areaChips,
+  areasSettingsPage,
   browseRow,
   type Ctx,
   DEFAULT_QUEUE_CONFIG,
@@ -273,13 +279,45 @@ export function webRoutes(app: App): Hono<AuthEnv> {
       return undefined;
     }),
   );
+  const saveAreaSetting = async (
+    c: WebContext,
+    p: Principal,
+    area: string,
+    form: Form,
+  ): Promise<void> => {
+    const scope = form.scope === "default" ? "default" : "user";
+    const value = form.value;
+    const hiddenByDefault: boolean | null =
+      value === "default"
+        ? null
+        : value === "hide"
+          ? true
+          : value === "show"
+            ? false
+            : form.on !== "0";
+    await board.setArea(p, area, { hidden_by_default: hiddenByDefault, scope });
+    if (scope === "default") {
+      flash(
+        c,
+        hiddenByDefault
+          ? `#${area} is now hidden by default for everyone`
+          : `#${area} now shows by default for everyone`,
+      );
+    } else if (hiddenByDefault === null) {
+      flash(c, `#${area} now follows the household default`);
+    } else {
+      flash(
+        c,
+        hiddenByDefault
+          ? `#${area} is hidden by default for you`
+          : `#${area} shows by default for you`,
+      );
+    }
+  };
   r.post(
     "/areas/:area/hidden",
     action(async (c, p, form) => {
-      const area = c.req.param("area") as string;
-      const on = form.on !== "0";
-      await board.setArea(p, area, { hidden_by_default: on });
-      flash(c, on ? `#${area} is hidden from Now` : `#${area} shows in Now again`);
+      await saveAreaSetting(c, p, c.req.param("area") as string, form);
       return undefined;
     }),
   );
@@ -690,7 +728,12 @@ export function webRoutes(app: App): Hono<AuthEnv> {
     view(async (c, ctx) => {
       const limit = nowLimit(c.req.query("limit"));
       const area = c.req.query("area") || null;
-      const result = await board.browse(ctx.me, { state: "active", area, limit });
+      const result = await board.browse(ctx.me, {
+        state: "active",
+        area,
+        includeHidden: true,
+        limit,
+      });
       const shownLimit = limit && limit > NOW_PAGE_SIZE ? limit : null;
       const href = (a: string | null, nextLimit?: number | null) => {
         const params = new URLSearchParams();
@@ -857,9 +900,13 @@ export function webRoutes(app: App): Hono<AuthEnv> {
     view(async (c, ctx) => {
       const q = (c.req.query("q") ?? "").trim();
       const parsedState = parseBrowseState(c.req.query("state"));
-      const area = (c.req.query("area") ?? "").trim() || null;
+      const areaFilter = parseBrowseAreaFilter({
+        area: c.req.queries("area"),
+        include_area: c.req.queries("include_area"),
+        exclude_area: c.req.queries("exclude_area"),
+      });
       const limit = nowLimit(c.req.query("limit"));
-      const result = await board.browse(ctx.me, { q, state: parsedState, area, limit });
+      const result = await board.browse(ctx.me, { q, state: parsedState, areaFilter, limit });
       return c.html(
         tasksPage(ctx, {
           basePath,
@@ -880,6 +927,19 @@ export function webRoutes(app: App): Hono<AuthEnv> {
     view(async (c, ctx) =>
       c.html(settingsPage(ctx, await auth.listTokens(ctx.me.userId as string))),
     ),
+  );
+  r.get(
+    "/settings/areas",
+    view(async (c, ctx) =>
+      c.html(areasSettingsPage(ctx, await board.areaSettings(ctx.me, { includeAll: true }))),
+    ),
+  );
+  r.post(
+    "/settings/areas/:area",
+    action(async (c, p, form) => {
+      await saveAreaSetting(c, p, c.req.param("area") as string, form);
+      return "/settings/areas";
+    }, "/settings/areas"),
   );
   r.post(
     "/settings/tokens",

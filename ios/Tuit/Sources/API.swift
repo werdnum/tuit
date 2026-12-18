@@ -248,6 +248,20 @@ struct EnoughBody: Encodable {
     var on: Bool
 }
 
+struct SetAreaBody: Encodable {
+    var hiddenByDefault: Bool?
+    var scope: String? = nil
+
+    // `hidden_by_default: null` clears a personal override back to the area default, so encode nil explicitly.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(hiddenByDefault, forKey: .hiddenByDefault)
+        try c.encodeIfPresent(scope, forKey: .scope)
+    }
+
+    private enum CodingKeys: String, CodingKey { case hiddenByDefault, scope }
+}
+
 struct AttachBody: Encodable {
     var url: String
     var title: String? = nil
