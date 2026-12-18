@@ -3,12 +3,17 @@ import type { DateTime } from "luxon";
 import type { TokenInfo } from "../api/auth.ts";
 import type { Config } from "../config.ts";
 import {
+  type AreaSetting,
+  applyBrowseAreaFilterParams,
+  type BrowseAreaFilter,
   type BrowseItem,
   type BrowseResult,
   type BrowseState,
+  DEFAULT_BROWSE_AREA_FILTER,
   NOW_PAGE_SIZE,
   type NowView,
   type Queue,
+  toggleBrowseAreaFilter,
 } from "../domain/board.ts";
 import type { TaskRef, UserInfo } from "../domain/tasks.ts";
 import { describeMoment, local, type Moment } from "../domain/time.ts";
@@ -281,14 +286,42 @@ export function nowPage(ctx: Ctx, v: NowView, limit?: number): Html {
     <button class="primary" aria-label="Add">Add</button>
   </form>`;
 
+  const hiddenSet = new Set([
+    ...v.hidden_by_default,
+    ...(v.area && v.area !== "none" && v.area_hidden ? [v.area] : []),
+  ]);
+  const allNamed = [
+    ...new Set([...v.areas, ...(v.area && v.area !== "none" ? [v.area] : [])]),
+  ].sort();
+  const visibleAreas = allNamed.filter((a) => !hiddenSet.has(a));
+  const moreAreas = allNamed.filter((a) => hiddenSet.has(a));
+  const activeMoreArea = v.area && hiddenSet.has(v.area) ? v.area : null;
   const chips =
-    v.areas.length || v.area
-      ? html`<nav class="chips" aria-label="Areas" data-areas>
-          <a href="/" aria-current="${v.area === null}">All</a>
-          ${[...new Set([...v.areas, ...(v.area ? [v.area] : [])])].map(
-            (a) =>
-              html`<a href="/?area=${encodeURIComponent(a)}" aria-current="${v.area === a}">${areaName(a)}</a>`,
-          )}
+    allNamed.length || v.area
+      ? html`<nav class="chips-bar" aria-label="Areas" data-areas>
+          <div class="chips-scroll">
+            <a href="/" aria-current="${v.area === null ? "true" : "false"}">All</a>
+            ${visibleAreas.map(
+              (a) =>
+                html`<a href="/?area=${encodeURIComponent(a)}" aria-current="${v.area === a ? "true" : "false"}">${areaName(a)}</a>`,
+            )}
+            ${v.area === "none" ? html`<a href="/?area=none" aria-current="true">no area</a>` : ""}
+          </div>
+          ${
+            moreAreas.length
+              ? html`<details class="chip-more" data-areas-more>
+                  <summary data-active="${activeMoreArea !== null ? "true" : "false"}">${activeMoreArea ? `More · #${activeMoreArea}` : "More"}</summary>
+                  <div class="chip-menu">
+                    ${moreAreas.map(
+                      (a) =>
+                        html`<a href="/?area=${encodeURIComponent(a)}" aria-current="${v.area === a ? "true" : "false"}"><span>#${a}</span><span class="chip-check" aria-hidden="true">${v.area === a ? "✓" : ""}</span></a>`,
+                    )}
+                    <div class="chip-sep"></div>
+                    <a class="chip-manage" href="/settings/areas">Area settings…</a>
+                  </div>
+                </details>`
+              : ""
+          }
         </nav>`
       : "";
 
@@ -299,11 +332,21 @@ export function nowPage(ctx: Ctx, v: NowView, limit?: number): Html {
           html`<li><a href="/?area=${encodeURIComponent(h.area)}">#${h.area}: ${h.count} hidden, oldest ${Math.max(0, Math.floor((ctx.now.getTime() - new Date(h.oldest_since).getTime()) / 86_400_000))}d</a></li>`,
       )}</ul>`
     : "";
+  const hideNote = fileTo
+    ? v.area_hidden
+      ? v.area_user_hidden === null
+        ? "Hidden by default for everyone (off on Now and in More on Tasks, unless urgent)."
+        : "Hidden by default for you (off on Now and in More on Tasks, unless urgent)."
+      : v.area_default_hidden
+        ? "Shown for you (hidden by default for everyone else)."
+        : ""
+    : "";
   const hideSwitch = fileTo
     ? html`<form method="post" action="/areas/${encodeURIComponent(fileTo)}/hidden" class="center" data-area-hidden="${v.area_hidden}">
         ${back(self)}<input type="hidden" name="on" value="${v.area_hidden ? "0" : "1"}">
-        <button class="quiet">${v.area_hidden ? `Show #${fileTo} in Now` : `Hide #${fileTo} from Now`}</button>
-        ${v.area_hidden ? html`<p class="muted">Hidden by default: these show only here and in queues that name #${fileTo}, unless urgent.</p>` : ""}
+        <button class="quiet">${v.area_hidden ? `Show #${fileTo} by default for me` : `Hide #${fileTo} by default for me`}</button>
+        ${hideNote ? html`<p class="muted small">${hideNote}</p>` : ""}
+        <p class="muted small"><a href="/settings/areas">Manage area defaults</a></p>
       </form>`
     : "";
 
@@ -1473,6 +1516,67 @@ export function areaChips(
   </nav>`;
 }
 
+function browseAreaChips(r: BrowseResult, hrefFor: (filter: BrowseAreaFilter) => string): Html {
+  const hiddenSet = new Set(r.hidden_by_default);
+  const selectedSet = new Set(r.selected_areas);
+  const extraNamed =
+    r.area_filter.kind === "only"
+      ? r.area_filter.areas.filter((a) => a !== "none")
+      : [...r.area_filter.include, ...r.area_filter.exclude].filter((a) => a !== "none");
+  const allNamed = [...new Set([...r.areas, ...extraNamed])].sort();
+  const showNone =
+    r.has_no_area ||
+    selectedSet.has("none") ||
+    (r.area_filter.kind === "delta" && r.area_filter.exclude.includes("none"));
+  if (allNamed.length === 0 && !showNone) return html``;
+
+  const visibleNamed = allNamed.filter((a) => !hiddenSet.has(a));
+  const moreNamed = allNamed.filter((a) => hiddenSet.has(a));
+  const activeMoreCount = moreNamed.filter((a) => selectedSet.has(a)).length;
+  const toggleHref = (target: string) =>
+    hrefFor(
+      toggleBrowseAreaFilter(r.area_filter, target, {
+        hiddenByDefault: hiddenSet,
+        allAreas: allNamed,
+        hasNoArea: showNone,
+      }),
+    );
+
+  return html`<nav class="chips-bar" aria-label="Areas" data-areas>
+    <div class="chips-scroll">
+      ${visibleNamed.map(
+        (a) =>
+          html`<a href="${toggleHref(a)}" aria-pressed="${selectedSet.has(a) ? "true" : "false"}">#${a}</a>`,
+      )}
+      ${
+        showNone
+          ? html`<a href="${toggleHref("none")}" aria-pressed="${selectedSet.has("none") ? "true" : "false"}">No area</a>`
+          : ""
+      }
+      ${
+        !r.is_default_areas
+          ? html`<a class="chip-reset" href="${hrefFor(DEFAULT_BROWSE_AREA_FILTER)}" data-areas-reset>Reset</a>`
+          : ""
+      }
+    </div>
+    ${
+      moreNamed.length
+        ? html`<details class="chip-more" data-areas-more>
+            <summary data-active="${activeMoreCount > 0 ? "true" : "false"}">${activeMoreCount > 0 ? `More (${activeMoreCount})` : "More"}</summary>
+            <div class="chip-menu">
+              ${moreNamed.map(
+                (a) =>
+                  html`<a href="${toggleHref(a)}" aria-pressed="${selectedSet.has(a) ? "true" : "false"}"><span>#${a}</span><span class="chip-check" aria-hidden="true">${selectedSet.has(a) ? "✓" : ""}</span></a>`,
+              )}
+              <div class="chip-sep"></div>
+              <a class="chip-manage" href="/settings/areas">Area settings…</a>
+            </div>
+          </details>`
+        : ""
+    }
+  </nav>`;
+}
+
 export function tasksPage(
   ctx: Ctx,
   d: {
@@ -1489,18 +1593,18 @@ export function tasksPage(
     q?: string;
     state?: BrowseState;
     explicitState?: boolean;
-    area?: string | null;
+    areaFilter?: BrowseAreaFilter;
     limit?: number | null;
   }) => {
     const q = opts.q !== undefined ? opts.q : r.q;
     const state = opts.state ?? r.state;
     const explicit = opts.explicitState ?? d.explicitState;
-    const area = opts.area !== undefined ? opts.area : r.area;
+    const filter = opts.areaFilter !== undefined ? opts.areaFilter : r.area_filter;
     const limit = opts.limit !== undefined ? opts.limit : null;
     const params = new URLSearchParams();
     if (q) params.set("q", q);
     if (explicit) params.set("state", state);
-    if (area) params.set("area", area);
+    applyBrowseAreaFilterParams(params, filter);
     if (limit) params.set("limit", Number.isFinite(limit) ? String(limit) : "all");
     const qs = params.toString();
     return qs ? `${d.basePath}?${qs}` : d.basePath;
@@ -1511,11 +1615,24 @@ export function tasksPage(
     : [...STATE_CHIPS, { id: r.state, label: r.state[0]?.toUpperCase() + r.state.slice(1) }];
   const lastShown = r.items[r.items.length - 1];
   const moreHref = `${hrefFor({ limit: (shownLimit ?? NOW_PAGE_SIZE) + NOW_PAGE_SIZE })}${lastShown ? `#t-${lastShown.task.id}` : ""}`;
-  const inSuffix = r.area ? ` in ${areaLabel(r.area)}` : "";
+  const inSuffix = r.area
+    ? ` in ${areaLabel(r.area)}`
+    : r.area_filter.kind === "delta" &&
+        r.area_filter.include.length === 0 &&
+        r.area_filter.exclude.length > 0
+      ? ` (except ${r.area_filter.exclude.map(areaLabel).join(", ")})`
+      : "";
   const heading = r.q
     ? `${r.total} found${inSuffix}`
     : `${r.total} ${r.total === 1 ? "task" : "tasks"}${inSuffix}`;
   const emptyWord = EMPTY_STATE_LABEL[r.state];
+  const filterInputs =
+    r.area_filter.kind === "only"
+      ? html`<input type="hidden" name="area" value="${r.area_filter.areas.length ? r.area_filter.areas.join(",") : "-"}">`
+      : html`
+          ${r.area_filter.include.length ? html`<input type="hidden" name="include_area" value="${r.area_filter.include.join(",")}">` : ""}
+          ${r.area_filter.exclude.length ? html`<input type="hidden" name="exclude_area" value="${r.area_filter.exclude.join(",")}">` : ""}
+        `;
 
   return page({
     title: r.q ? `Search: ${r.q}` : r.area ? `Tasks · ${areaLabel(r.area)}` : "Tasks",
@@ -1525,7 +1642,7 @@ export function tasksPage(
     top: topTitle("Tasks", "Everything you can see"),
     body: html`
       <form method="get" action="${d.basePath}" class="capture" role="search">
-        ${r.area ? html`<input type="hidden" name="area" value="${r.area}">` : ""}
+        ${filterInputs}
         ${d.explicitState ? html`<input type="hidden" name="state" value="${r.state}">` : ""}
         <input type="search" name="q" value="${r.q}" placeholder="${r.area ? `Search in ${areaLabel(r.area)}…` : "Titles, briefs, notes…"}" aria-label="Search" autocapitalize="off" enterkeyhint="search">
         <button>Search</button>
@@ -1536,7 +1653,7 @@ export function tasksPage(
             html`<a href="${hrefFor({ state: c.id, explicitState: true })}" aria-current="${r.state === c.id}">${c.label}</a>`,
         )}
       </nav>
-      ${areaChips(r.areas, r.area, r.has_no_area, (a) => hrefFor({ area: a }))}
+      ${browseAreaChips(r, (areaFilter) => hrefFor({ areaFilter }))}
       ${
         r.items.length
           ? html`<h2>${heading}</h2>${list(
@@ -1551,9 +1668,11 @@ export function tasksPage(
               ),
               r.q ? "Results" : "Tasks",
             )}`
-          : r.q
-            ? html`<div class="empty">Nothing matches "${r.q}".</div>`
-            : html`<div class="empty">No${emptyWord ? ` ${emptyWord}` : ""} tasks${inSuffix}.</div>`
+          : r.selected_areas.length === 0 && !r.is_default_areas
+            ? html`<div class="empty">No areas selected. <a href="${hrefFor({ areaFilter: DEFAULT_BROWSE_AREA_FILTER })}">Reset areas</a></div>`
+            : r.q
+              ? html`<div class="empty">Nothing matches "${r.q}".</div>`
+              : html`<div class="empty">No${emptyWord ? ` ${emptyWord}` : ""} tasks${inSuffix}.</div>`
       }
       ${
         r.more_count > 0
@@ -1585,7 +1704,10 @@ export function settingsPage(
         <div class="small muted">${me?.email ?? ""}</div>
         <form method="post" action="/logout" data-hard class="actions"><button class="wide">Sign out</button></form>
       </div>
-      <div class="actions"><a class="btn wide" href="/settings/notifications">Notifications</a></div>
+      <div class="actions">
+        <a class="btn wide" href="/settings/areas">Areas</a>
+        <a class="btn wide" href="/settings/notifications">Notifications</a>
+      </div>
       ${
         issued
           ? html`<section class="card pad" style="margin-top:12px" data-issued>
@@ -1648,6 +1770,56 @@ export function settingsPage(
               "Tokens",
             )
           : html`<p class="muted small" style="margin:0 4px">No tokens.</p>`
+      }
+    `,
+  });
+}
+
+export function areasSettingsPage(ctx: Ctx, areas: AreaSetting[]): Html {
+  return page({
+    title: "Areas",
+    tab: null,
+    flash: ctx.flash,
+    live: ctx.live,
+    top: backLink("/settings", "Settings"),
+    body: html`
+      <h1>Areas</h1>
+      <p class="small muted">Areas hidden by default stay out of Now and start off in the More dropdown on Tasks. Set a household default per area, or override it just for yourself.</p>
+      ${
+        areas.length
+          ? html`<div class="card" data-area-settings>${areas.map((a) => {
+              const userVal =
+                a.user_hidden_by_default === null
+                  ? "default"
+                  : a.user_hidden_by_default
+                    ? "hide"
+                    : "show";
+              const defLabel = a.default_hidden_by_default ? "Hidden" : "Shown";
+              return html`<div class="area-setting" data-area-setting="${a.area}">
+                <div class="area-setting-head">
+                  <strong>#${a.area}</strong>
+                  <span class="small muted">${a.hidden_by_default ? "Hidden for you" : "Shown for you"}</span>
+                </div>
+                <form class="area-setting-row" method="post" action="/settings/areas/${encodeURIComponent(a.area)}">
+                  <input type="hidden" name="scope" value="user">
+                  <span>For you</span>
+                  <div class="seg" role="group" aria-label="#${a.area} for you">
+                    <button name="value" value="default" aria-pressed="${userVal === "default" ? "true" : "false"}"><b>Default</b> <span>${defLabel}</span></button>
+                    <button name="value" value="show" aria-pressed="${userVal === "show" ? "true" : "false"}"><b>Show</b></button>
+                    <button name="value" value="hide" aria-pressed="${userVal === "hide" ? "true" : "false"}"><b>Hide</b></button>
+                  </div>
+                </form>
+                <form class="area-setting-row" method="post" action="/settings/areas/${encodeURIComponent(a.area)}">
+                  <input type="hidden" name="scope" value="default">
+                  <span>Default for everyone</span>
+                  <div class="seg" role="group" aria-label="#${a.area} default for everyone">
+                    <button name="value" value="show" aria-pressed="${!a.default_hidden_by_default ? "true" : "false"}"><b>Show</b></button>
+                    <button name="value" value="hide" aria-pressed="${a.default_hidden_by_default ? "true" : "false"}"><b>Hide</b></button>
+                  </div>
+                </form>
+              </div>`;
+            })}</div>`
+          : html`<div class="empty">No areas yet. Tag a task with #area to create one.</div>`
       }
     `,
   });

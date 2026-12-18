@@ -78,6 +78,8 @@ test("an agent hides an area on request, and Now counts what it holds", async ()
   expect(set.area).toMatchObject({
     area: "security",
     hidden_by_default: true,
+    default_hidden_by_default: false,
+    user_hidden_by_default: true,
     updated_by: { user: "alex", agent: "claude" },
   });
   expect(now.hidden_by_default).toEqual(["security"]);
@@ -87,4 +89,36 @@ test("an agent hides an area on request, and Now counts what it holds", async ()
       (i: any) => i.task.title,
     ),
   ).toEqual(["ring the vet"]);
+
+  // Household default + personal override + clearing override via MCP.
+  const def = await claude.call("set_area", {
+    area: "security",
+    hidden_by_default: true,
+    scope: "default",
+  });
+  expect(def.area).toMatchObject({
+    default_hidden_by_default: true,
+    user_hidden_by_default: true,
+    hidden_by_default: true,
+  });
+  const showForAlex = await claude.call("set_area", {
+    area: "security",
+    hidden_by_default: false,
+    scope: "user",
+  });
+  expect(showForAlex.area).toMatchObject({
+    default_hidden_by_default: true,
+    user_hidden_by_default: false,
+    hidden_by_default: false,
+  });
+  const reset = await claude.call("set_area", {
+    area: "security",
+    hidden_by_default: null,
+    scope: "user",
+  });
+  expect(reset.area).toMatchObject({
+    default_hidden_by_default: true,
+    user_hidden_by_default: null,
+    hidden_by_default: true,
+  });
 });

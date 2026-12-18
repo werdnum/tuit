@@ -78,13 +78,20 @@ export interface Queue {
   created_by_agent: string | null;
 }
 
-/** A household-wide area setting. An area nobody has changed has no record and the defaults. */
+/** Effective area setting for a person, combining household default and personal override. */
 export interface AreaSetting {
   area: string;
+  /** Effective value for this caller: personal override if set, else household default (false). */
   hidden_by_default: boolean;
-  updated_at: string;
+  /** Household-wide default for this area, used for anyone without a personal override. */
+  default_hidden_by_default: boolean;
+  /** This user's personal override, or null when inheriting default_hidden_by_default. */
+  user_hidden_by_default: boolean | null;
+  updated_at: string | null;
   updated_by: { user: string | null; agent: string | null };
 }
+
+export type AreaSettingScope = "user" | "default";
 
 /** A hidden area's tasks that would otherwise be on the person's Now. */
 export interface HiddenAreaSummary {
@@ -112,6 +119,107 @@ export function parseBrowseState(raw: string | undefined): BrowseState | undefin
     : undefined;
 }
 
+/**
+ * Area selection for browsing tasks.
+ * - `delta`: starts from the user's default-on areas (all non-hidden areas plus "none"), then
+ *   adds `include` and removes `exclude`.
+ * - `only`: explicitly shows only the listed areas (may be empty when all are toggled off).
+ */
+export type BrowseAreaFilter =
+  | { kind: "delta"; include: string[]; exclude: string[] }
+  | { kind: "only"; areas: string[] };
+
+export const DEFAULT_BROWSE_AREA_FILTER: BrowseAreaFilter = {
+  kind: "delta",
+  include: [],
+  exclude: [],
+};
+
+function parseAreaList(raw: string | string[] | undefined): string[] {
+  if (!raw) return [];
+  const parts = (Array.isArray(raw) ? raw : [raw]).flatMap((v) => v.split(","));
+  const out = new Set<string>();
+  for (const part of parts) {
+    const clean = areaFilter(part);
+    if (clean && clean !== "-") out.add(clean);
+  }
+  return [...out].sort();
+}
+
+export function parseBrowseAreaFilter(params: {
+  area?: string | string[];
+  include_area?: string | string[];
+  exclude_area?: string | string[];
+}): BrowseAreaFilter {
+  const rawAreas = Array.isArray(params.area)
+    ? params.area
+    : params.area !== undefined
+      ? [params.area]
+      : [];
+  const trimmed = rawAreas.map((v) => v.trim()).filter(Boolean);
+  if (trimmed.length > 0) {
+    if (trimmed.length === 1 && trimmed[0] === "-") {
+      return { kind: "only", areas: [] };
+    }
+    return { kind: "only", areas: parseAreaList(trimmed) };
+  }
+  return {
+    kind: "delta",
+    include: parseAreaList(params.include_area),
+    exclude: parseAreaList(params.exclude_area),
+  };
+}
+
+export function toggleBrowseAreaFilter(
+  filter: BrowseAreaFilter,
+  target: string,
+  opts: { hiddenByDefault: ReadonlySet<string>; allAreas: string[]; hasNoArea: boolean },
+): BrowseAreaFilter {
+  const key = areaFilter(target);
+  const allKeys = [...opts.allAreas, ...(opts.hasNoArea ? ["none"] : [])];
+  const defaultOn = new Set(allKeys.filter((k) => k === "none" || !opts.hiddenByDefault.has(k)));
+
+  if (filter.kind === "only") {
+    const next = new Set(filter.areas);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    if (next.size === defaultOn.size && [...next].every((k) => defaultOn.has(k))) {
+      return DEFAULT_BROWSE_AREA_FILTER;
+    }
+    return { kind: "only", areas: [...next].sort() };
+  }
+
+  const include = new Set(filter.include);
+  const exclude = new Set(filter.exclude);
+  const isHidden = key !== "none" && opts.hiddenByDefault.has(key);
+  if (isHidden) {
+    if (include.has(key)) include.delete(key);
+    else {
+      include.add(key);
+      exclude.delete(key);
+    }
+  } else {
+    if (exclude.has(key)) exclude.delete(key);
+    else {
+      exclude.add(key);
+      include.delete(key);
+    }
+  }
+  return { kind: "delta", include: [...include].sort(), exclude: [...exclude].sort() };
+}
+
+export function applyBrowseAreaFilterParams(
+  params: URLSearchParams,
+  filter: BrowseAreaFilter,
+): void {
+  if (filter.kind === "only") {
+    params.set("area", filter.areas.length > 0 ? filter.areas.join(",") : "-");
+    return;
+  }
+  if (filter.include.length > 0) params.set("include_area", filter.include.join(","));
+  if (filter.exclude.length > 0) params.set("exclude_area", filter.exclude.join(","));
+}
+
 export interface BrowseItem {
   task: Task;
   assessment: Assessment | null;
@@ -119,21 +227,33 @@ export interface BrowseItem {
 
 export interface BrowseResult {
   state: BrowseState;
+  /** Backwards-compatible single explicit area, or null when browsing multiple/default areas. */
   area: string | null;
+  area_filter: BrowseAreaFilter;
   q: string;
   items: BrowseItem[];
   total: number;
   more_count: number;
   areas: string[];
   has_no_area: boolean;
+  /** Which of `areas` (plus any named filter areas) are hidden by default for this caller. */
+  hidden_by_default: string[];
+  /** Effective areas currently turned ON (named areas, plus "none" when No area is ON). */
+  selected_areas: string[];
+  /** True when the area filter matches the caller's defaults (no custom on/off overrides). */
+  is_default_areas: boolean;
 }
 
 export interface NowView {
   date: string;
   /** The area this view is narrowed to, if any. */
   area: string | null;
-  /** Whether that area is hidden by default (so it shows only when named, as now). */
+  /** Whether that area is hidden by default for this caller (so it shows only when named, as now). */
   area_hidden: boolean;
+  /** Whether that area's household default is hidden. */
+  area_default_hidden: boolean;
+  /** Caller's personal override for that area, or null when inheriting the household default. */
+  area_user_hidden: boolean | null;
   /**
    * Active tasks visible to the person in the narrowed area that aren't on their Now
    * (with others or agents, waiting, snoozed, resting, claimed, or held by open parts).
@@ -180,11 +300,24 @@ function queueFromRow(r: any): Queue {
 
 // biome-ignore lint/suspicious/noExplicitAny: raw pg row
 function areaSettingFromRow(r: any): AreaSetting {
+  const defaultHidden = Boolean(r.default_hidden_by_default);
+  const userHidden: boolean | null =
+    r.user_hidden_by_default === null || r.user_hidden_by_default === undefined
+      ? null
+      : Boolean(r.user_hidden_by_default);
+  const userAt: Date | null = r.user_updated_at ?? null;
+  const defAt: Date | null = r.default_updated_at ?? null;
+  const useUser = userAt !== null && (defAt === null || userAt >= defAt);
+  const updatedAt = useUser ? userAt : defAt;
   return {
     area: r.area,
-    hidden_by_default: r.hidden_by_default,
-    updated_at: r.updated_at.toISOString(),
-    updated_by: { user: r.updated_by_user, agent: r.updated_by_agent },
+    hidden_by_default: userHidden ?? defaultHidden,
+    default_hidden_by_default: defaultHidden,
+    user_hidden_by_default: userHidden,
+    updated_at: updatedAt ? updatedAt.toISOString() : null,
+    updated_by: useUser
+      ? { user: r.user_id ?? null, agent: r.user_updated_by_agent ?? null }
+      : { user: r.default_updated_by_user ?? null, agent: r.default_updated_by_agent ?? null },
   };
 }
 
@@ -235,24 +368,61 @@ export class Board {
 
   // ---- Area settings
 
-  /** Areas flagged hidden by default. Filtering only, so it needn't be limited to visible ones. */
-  async hiddenAreas(): Promise<Set<string>> {
+  /** Effective areas hidden by default for this caller (personal override, else household default). */
+  async hiddenAreas(p: Principal): Promise<Set<string>> {
+    if (!p.userId) {
+      const r = await this.db.query<{ area: string }>(
+        "SELECT area FROM area_settings WHERE hidden_by_default",
+      );
+      return new Set(r.rows.map((x) => x.area));
+    }
     const r = await this.db.query<{ area: string }>(
-      "SELECT area FROM area_settings WHERE hidden_by_default",
+      `SELECT area FROM (
+         SELECT area, hidden_by_default FROM user_area_settings WHERE user_id = $1
+         UNION ALL
+         SELECT s.area, s.hidden_by_default FROM area_settings s
+         WHERE NOT EXISTS (
+           SELECT 1 FROM user_area_settings u WHERE u.user_id = $1 AND u.area = s.area
+         )
+       ) eff
+       WHERE hidden_by_default`,
+      [p.userId],
     );
     return new Set(r.rows.map((x) => x.area));
   }
 
   /**
    * Settings for areas this person can see on a task, or that no task uses yet; an area only on
-   * someone else's private tasks stays unnamed.
+   * someone else's private tasks stays unnamed. Pass `includeAll: true` to include visible areas
+   * that are still at defaults (for Settings UI).
    */
-  async areaSettings(p: Principal): Promise<AreaSetting[]> {
+  async areaSettings(p: Principal, opts: { includeAll?: boolean } = {}): Promise<AreaSetting[]> {
+    const sources = opts.includeAll
+      ? `SELECT area FROM area_settings
+         UNION
+         SELECT area FROM user_area_settings WHERE user_id = $1::text
+         UNION
+         SELECT DISTINCT area FROM tasks t WHERE area IS NOT NULL AND ${visibleSql("t", 1)}`
+      : `SELECT area FROM area_settings
+         UNION
+         SELECT area FROM user_area_settings WHERE user_id = $1::text`;
     const r = await this.db.query(
-      `SELECT s.* FROM area_settings s
-       WHERE EXISTS (SELECT 1 FROM tasks t WHERE t.area = s.area AND ${visibleSql("t", 1)})
-          OR NOT EXISTS (SELECT 1 FROM tasks t WHERE t.area = s.area)
-       ORDER BY s.area`,
+      `WITH candidate AS (${sources})
+       SELECT c.area,
+         COALESCE(s.hidden_by_default, false) AS default_hidden_by_default,
+         s.updated_at AS default_updated_at,
+         s.updated_by_user AS default_updated_by_user,
+         s.updated_by_agent AS default_updated_by_agent,
+         u.hidden_by_default AS user_hidden_by_default,
+         u.user_id AS user_id,
+         u.updated_at AS user_updated_at,
+         u.updated_by_agent AS user_updated_by_agent
+       FROM candidate c
+       LEFT JOIN area_settings s ON s.area = c.area
+       LEFT JOIN user_area_settings u ON u.area = c.area AND u.user_id = $1::text
+       WHERE EXISTS (SELECT 1 FROM tasks t WHERE t.area = c.area AND ${visibleSql("t", 1)})
+          OR NOT EXISTS (SELECT 1 FROM tasks t WHERE t.area = c.area)
+       ORDER BY c.area`,
       [p.userId],
     );
     return r.rows.map(areaSettingFromRow);
@@ -261,22 +431,64 @@ export class Board {
   async setArea(
     p: Principal,
     rawArea: string,
-    input: { hidden_by_default: boolean; idempotency_key?: string },
+    input: {
+      hidden_by_default: boolean | null;
+      scope?: AreaSettingScope;
+      idempotency_key?: string;
+    },
   ): Promise<AreaSetting> {
     const area = normalizeArea(rawArea);
     if (!area) throw new ValidationError("Name an area");
+    const scope: AreaSettingScope = input.scope ?? "user";
+    if (scope === "default" && input.hidden_by_default === null) {
+      throw new ValidationError("Area default must be true or false");
+    }
+    if (scope === "user" && !p.userId) {
+      throw new ForbiddenError("Only a person can change their own area setting");
+    }
     return this.tasks.mutate(p, input.idempotency_key, async (c, now) => {
+      if (scope === "default") {
+        await c.query(
+          `INSERT INTO area_settings (area, hidden_by_default, updated_at, updated_by_user, updated_by_agent)
+           VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (area) DO UPDATE SET hidden_by_default = EXCLUDED.hidden_by_default,
+             updated_at = EXCLUDED.updated_at, updated_by_user = EXCLUDED.updated_by_user,
+             updated_by_agent = EXCLUDED.updated_by_agent`,
+          [area, input.hidden_by_default, now, p.userId, p.agent],
+        );
+        // Household default changed: every open page redraws.
+        await notifyLive(c);
+      } else if (input.hidden_by_default === null) {
+        await c.query("DELETE FROM user_area_settings WHERE user_id = $1 AND area = $2", [
+          p.userId,
+          area,
+        ]);
+        await notifyLive(c, p.userId as string);
+      } else {
+        await c.query(
+          `INSERT INTO user_area_settings (user_id, area, hidden_by_default, updated_at, updated_by_agent)
+           VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (user_id, area) DO UPDATE SET hidden_by_default = EXCLUDED.hidden_by_default,
+             updated_at = EXCLUDED.updated_at, updated_by_agent = EXCLUDED.updated_by_agent`,
+          [p.userId, area, input.hidden_by_default, now, p.agent],
+        );
+        await notifyLive(c, p.userId as string);
+      }
       const r = await c.query(
-        `INSERT INTO area_settings (area, hidden_by_default, updated_at, updated_by_user, updated_by_agent)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (area) DO UPDATE SET hidden_by_default = EXCLUDED.hidden_by_default,
-           updated_at = EXCLUDED.updated_at, updated_by_user = EXCLUDED.updated_by_user,
-           updated_by_agent = EXCLUDED.updated_by_agent
-         RETURNING *`,
-        [area, input.hidden_by_default, now, p.userId, p.agent],
+        `SELECT $2::text AS area,
+           COALESCE(s.hidden_by_default, false) AS default_hidden_by_default,
+           s.updated_at AS default_updated_at,
+           s.updated_by_user AS default_updated_by_user,
+           s.updated_by_agent AS default_updated_by_agent,
+           u.hidden_by_default AS user_hidden_by_default,
+           u.user_id AS user_id,
+           u.updated_at AS user_updated_at,
+           u.updated_by_agent AS user_updated_by_agent
+         FROM (SELECT 1) _
+         LEFT JOIN area_settings s ON s.area = $2::text
+         LEFT JOIN user_area_settings u ON u.area = $2::text AND u.user_id = $1::text`,
+        [p.userId, area],
       );
-      // Open Now pages redraw with the area in or out.
-      await notifyLive(c);
       return areaSettingFromRow(r.rows[0]);
     });
   }
@@ -318,7 +530,7 @@ export class Board {
     const now = this.clock.now();
     const cfg = queueId ? (await this.getQueue(p, queueId)).config : NOW_CONFIG;
     const all = await this.assessments(p, now);
-    const hidden = await this.hiddenAreas();
+    const hidden = await this.hiddenAreas(p);
     let target = all.find((a) => a.task.id === taskId);
     if (!target) {
       const t = await this.tasks.get(p, taskId);
@@ -372,7 +584,7 @@ export class Board {
     const now = this.clock.now();
     const users = await this.users();
     const all = await this.assessments(p, now);
-    const hidden = await this.hiddenAreas();
+    const hidden = await this.hiddenAreas(p);
     const today = planDay(now);
     const eligible = all
       .filter((a) => onNow(a, p, now))
@@ -537,10 +749,31 @@ export class Board {
         (a) => inAreas(a.task, [area]) && !shownInArea.has(a.task.id),
       ).length;
     }
+    let areaDefaultHidden = false;
+    let areaUserHidden: boolean | null = null;
+    if (area !== null && area !== "none") {
+      const ar = await this.db.query<{
+        default_hidden: boolean | null;
+        user_hidden: boolean | null;
+      }>(
+        `SELECT s.hidden_by_default AS default_hidden, u.hidden_by_default AS user_hidden
+         FROM (SELECT 1) _
+         LEFT JOIN area_settings s ON s.area = $2::text
+         LEFT JOIN user_area_settings u ON u.area = $2::text AND u.user_id = $1::text`,
+        [p.userId, area],
+      );
+      areaDefaultHidden = Boolean(ar.rows[0]?.default_hidden);
+      areaUserHidden =
+        ar.rows[0]?.user_hidden === null || ar.rows[0]?.user_hidden === undefined
+          ? null
+          : Boolean(ar.rows[0]?.user_hidden);
+    }
     return {
       date: today,
       area,
       area_hidden: area !== null && hidden.has(area),
+      area_default_hidden: areaDefaultHidden,
+      area_user_hidden: areaUserHidden,
       area_other_count: areaOtherCount,
       areas,
       hidden_by_default: areas.filter((a) => hidden.has(a)),
@@ -729,7 +962,7 @@ export class Board {
       p,
       now,
       await this.users(),
-      await this.hiddenAreas(),
+      await this.hiddenAreas(p),
     );
     return { queue, result };
   }
@@ -743,23 +976,33 @@ export class Board {
       p,
       now,
       await this.users(),
-      await this.hiddenAreas(),
+      await this.hiddenAreas(p),
     );
   }
 
   /**
-   * Everything visible to the person — regardless of whose turn it is, snooze, resting or
-   * hidden-by-default areas — optionally filtered by state, area, and search text.
+   * Everything visible to the person — regardless of whose turn it is, snooze, or resting —
+   * filtered by state, on/off area selection (defaulting to non-hidden areas for this person),
+   * and search text. Pass `includeHidden: true` to ignore hidden-by-default areas (e.g. Everything open).
    */
   async browse(
     p: Principal,
-    opts: { q?: string; state?: BrowseState; area?: string | null; limit?: number } = {},
+    opts: {
+      q?: string;
+      state?: BrowseState;
+      area?: string | null;
+      areaFilter?: BrowseAreaFilter;
+      includeHidden?: boolean;
+      limit?: number;
+    } = {},
   ): Promise<BrowseResult> {
     await this.beforeAccess();
     const now = this.clock.now();
     const q = (opts.q ?? "").trim();
     const state: BrowseState = opts.state ?? (q ? "all" : "active");
-    const area = opts.area ? areaFilter(opts.area) : null;
+    const filter: BrowseAreaFilter =
+      opts.areaFilter ??
+      (opts.area ? parseBrowseAreaFilter({ area: opts.area }) : DEFAULT_BROWSE_AREA_FILTER);
     const limit = Math.max(1, opts.limit ?? NOW_PAGE_SIZE);
 
     const statesFor = (s: BrowseState): string[] | undefined => {
@@ -772,7 +1015,25 @@ export class Board {
     const isClosedOnly =
       state === "closed" || state === "done" || state === "expired" || state === "shelved";
     const targetStates = statesFor(state);
-    const areaInfo = await this.tasks.areas(p, isActiveOnly ? ["open", "waiting"] : undefined);
+    const [areaInfo, hidden] = await Promise.all([
+      this.tasks.areas(p, isActiveOnly ? ["open", "waiting"] : undefined),
+      opts.includeHidden ? Promise.resolve(NO_HIDDEN_AREAS) : this.hiddenAreas(p),
+    ]);
+
+    const explicitSet = filter.kind === "only" ? new Set(filter.areas) : null;
+    const includeSet = filter.kind === "delta" ? new Set(filter.include) : null;
+    const excludeSet = filter.kind === "delta" ? new Set(filter.exclude) : null;
+
+    const matchesArea = (t: Task): boolean => {
+      const key = t.area ?? "none";
+      if (explicitSet) return explicitSet.has(key);
+      if (key === "none") return !excludeSet?.has("none");
+      return (Boolean(includeSet?.has(key)) || !hidden.has(key)) && !excludeSet?.has(key);
+    };
+
+    const singleExplicitArea =
+      filter.kind === "only" && filter.areas.length === 1 ? (filter.areas[0] ?? null) : null;
+    const emptyExplicit = filter.kind === "only" && filter.areas.length === 0;
 
     const browseCfg = parseQueueConfig({ actor: "all" });
     const cmpActive = compareBy(["urgency", "priority", "target", "oldest"], browseCfg, now);
@@ -781,12 +1042,17 @@ export class Board {
 
     let items: BrowseItem[];
     let total: number;
-    if (q) {
-      const matched = await this.tasks.search(p, q, {
-        states: targetStates,
-        area: area ?? undefined,
-        limit: Number.POSITIVE_INFINITY,
-      });
+    if (emptyExplicit) {
+      items = [];
+      total = 0;
+    } else if (q) {
+      const matched = (
+        await this.tasks.search(p, q, {
+          states: targetStates,
+          area: singleExplicitArea ?? undefined,
+          limit: Number.POSITIVE_INFINITY,
+        })
+      ).filter(matchesArea);
       total = matched.length;
       const page = matched.slice(0, limit);
       const hasActive = page.some((t) => t.state === "open" || t.state === "waiting");
@@ -797,39 +1063,64 @@ export class Board {
     } else if (isActiveOnly) {
       const wanted = new Set(targetStates);
       const allItems = (await this.assessments(p, now))
-        .filter((a) => wanted.has(a.task.state) && (area === null || inAreas(a.task, [area])))
+        .filter((a) => wanted.has(a.task.state) && matchesArea(a.task))
         .sort(cmpActive)
         .map((a) => ({ task: a.task, assessment: a }));
       total = allItems.length;
       items = allItems.slice(0, limit);
     } else if (isClosedOnly) {
-      const closed = await this.tasks.list(p, targetStates, { area: area ?? undefined });
+      const closed = (
+        await this.tasks.list(p, targetStates, { area: singleExplicitArea ?? undefined })
+      ).filter(matchesArea);
       closed.sort(cmpClosed);
       total = closed.length;
       items = closed.slice(0, limit).map((task) => ({ task, assessment: null }));
     } else {
       const active = (await this.assessments(p, now))
-        .filter((a) => area === null || inAreas(a.task, [area]))
+        .filter((a) => matchesArea(a.task))
         .sort(cmpActive)
         .map((a) => ({ task: a.task, assessment: a }));
-      const closed = await this.tasks.list(p, ["done", "expired", "shelved"], {
-        area: area ?? undefined,
-      });
+      const closed = (
+        await this.tasks.list(p, ["done", "expired", "shelved"], {
+          area: singleExplicitArea ?? undefined,
+        })
+      ).filter(matchesArea);
       closed.sort(cmpClosed);
       const allItems = [...active, ...closed.map((task) => ({ task, assessment: null }))];
       total = allItems.length;
       items = allItems.slice(0, limit);
     }
 
+    const extraNamed =
+      filter.kind === "only"
+        ? filter.areas.filter((a) => a !== "none")
+        : filter.include.filter((a) => a !== "none");
+    const knownNamed = [...new Set([...areaInfo.areas, ...extraNamed])].sort();
+    const hiddenByDefault = knownNamed.filter((a) => hidden.has(a));
+    const selectedAreas: string[] = explicitSet
+      ? [...explicitSet].sort()
+      : [
+          ...knownNamed.filter(
+            (a) => (Boolean(includeSet?.has(a)) || !hidden.has(a)) && !excludeSet?.has(a),
+          ),
+          ...(areaInfo.hasNoArea && !excludeSet?.has("none") ? ["none"] : []),
+        ];
+    const isDefaultAreas =
+      filter.kind === "delta" && filter.include.length === 0 && filter.exclude.length === 0;
+
     return {
       state,
-      area,
+      area: singleExplicitArea,
+      area_filter: filter,
       q,
       items,
       total,
       more_count: Math.max(0, total - items.length),
       areas: areaInfo.areas,
       has_no_area: areaInfo.hasNoArea,
+      hidden_by_default: hiddenByDefault,
+      selected_areas: selectedAreas,
+      is_default_areas: isDefaultAreas,
     };
   }
 

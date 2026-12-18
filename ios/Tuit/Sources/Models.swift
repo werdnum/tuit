@@ -232,6 +232,135 @@ struct BrowseItem: Codable, Hashable, Identifiable {
     var id: String { task.id }
 }
 
+/// Area selection for browsing tasks.
+/// - `delta`: starts from the user's default-on areas (all non-hidden areas plus "none"), then
+///   adds `include` and removes `exclude`.
+/// - `only`: explicitly shows only the listed areas (may be empty when all are toggled off).
+nonisolated enum BrowseAreaFilter: Equatable, Hashable, Sendable {
+    case delta(include: Set<String> = [], exclude: Set<String> = [])
+    case only(Set<String>)
+
+    static let `default` = BrowseAreaFilter.delta()
+
+    var isDefault: Bool {
+        if case .delta(let include, let exclude) = self {
+            return include.isEmpty && exclude.isEmpty
+        }
+        return false
+    }
+
+    var singleExplicitArea: String? {
+        if case .only(let areas) = self, areas.count == 1 {
+            return areas.first
+        }
+        return nil
+    }
+
+    var cacheKey: String {
+        switch self {
+        case .delta(let include, let exclude):
+            return "d:\(include.sorted().joined(separator: ","))|\(exclude.sorted().joined(separator: ","))"
+        case .only(let areas):
+            return "o:\(areas.sorted().joined(separator: ","))"
+        }
+    }
+
+    func queryParams() -> [String: String] {
+        switch self {
+        case .only(let areas):
+            return ["area": areas.isEmpty ? "-" : areas.sorted().joined(separator: ",")]
+        case .delta(let include, let exclude):
+            var q: [String: String] = [:]
+            if !include.isEmpty { q["include_area"] = include.sorted().joined(separator: ",") }
+            if !exclude.isEmpty { q["exclude_area"] = exclude.sorted().joined(separator: ",") }
+            return q
+        }
+    }
+
+    func matches(area: String?, hiddenByDefault: Set<String>) -> Bool {
+        let key = area ?? "none"
+        switch self {
+        case .only(let areas):
+            return areas.contains(key)
+        case .delta(let include, let exclude):
+            if key == "none" { return !exclude.contains("none") }
+            return (include.contains(key) || !hiddenByDefault.contains(key)) && !exclude.contains(key)
+        }
+    }
+
+    func selectedAreas(allAreas: [String], hasNoArea: Bool, hiddenByDefault: Set<String>) -> Set<String> {
+        switch self {
+        case .only(let areas):
+            return areas
+        case .delta(let include, let exclude):
+            var out = Set<String>()
+            for a in Set(allAreas).union(include.filter { $0 != "none" }) {
+                if (include.contains(a) || !hiddenByDefault.contains(a)) && !exclude.contains(a) {
+                    out.insert(a)
+                }
+            }
+            if hasNoArea && !exclude.contains("none") {
+                out.insert("none")
+            }
+            return out
+        }
+    }
+
+    func toggling(
+        _ target: String,
+        hiddenByDefault: Set<String>,
+        allAreas: [String],
+        hasNoArea: Bool
+    ) -> BrowseAreaFilter {
+        let key = normalizeAreaFilter(target)
+        guard !key.isEmpty else { return self }
+        var defaultOn = Set(allAreas.filter { !hiddenByDefault.contains($0) })
+        if hasNoArea { defaultOn.insert("none") }
+
+        switch self {
+        case .only(var areas):
+            if areas.contains(key) { areas.remove(key) } else { areas.insert(key) }
+            return areas == defaultOn ? .default : .only(areas)
+        case .delta(var include, var exclude):
+            let isHidden = key != "none" && hiddenByDefault.contains(key)
+            if isHidden {
+                if include.contains(key) { include.remove(key) }
+                else { include.insert(key); exclude.remove(key) }
+            } else {
+                if exclude.contains(key) { exclude.remove(key) }
+                else { exclude.insert(key); include.remove(key) }
+            }
+            return .delta(include: include, exclude: exclude)
+        }
+    }
+
+    static func parse(
+        areaValues: [String] = [],
+        includeValues: [String] = [],
+        excludeValues: [String] = []
+    ) -> BrowseAreaFilter {
+        let trimmedAreas = areaValues.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !trimmedAreas.isEmpty {
+            if trimmedAreas.count == 1 && trimmedAreas[0] == "-" {
+                return .only([])
+            }
+            return .only(parseList(trimmedAreas))
+        }
+        return .delta(include: parseList(includeValues), exclude: parseList(excludeValues))
+    }
+
+    private static func parseList(_ values: [String]) -> Set<String> {
+        var out = Set<String>()
+        for raw in values {
+            for part in raw.split(separator: ",") {
+                let clean = normalizeAreaFilter(String(part))
+                if !clean.isEmpty && clean != "-" { out.insert(clean) }
+            }
+        }
+        return out
+    }
+}
+
 struct BrowseView: Codable, Hashable {
     var state: String
     var area: String?
@@ -241,6 +370,27 @@ struct BrowseView: Codable, Hashable {
     var moreCount: Int
     var areas: [String]
     var hasNoArea: Bool
+    var hiddenByDefault: [String]? = nil
+    var selectedAreas: [String]? = nil
+    var isDefaultAreas: Bool? = nil
+}
+
+struct AreaSetting: Codable, Hashable, Identifiable {
+    var area: String
+    var hiddenByDefault: Bool
+    var defaultHiddenByDefault: Bool? = nil
+    var userHiddenByDefault: Bool? = nil
+
+    var id: String { area }
+    var householdHidden: Bool { defaultHiddenByDefault ?? hiddenByDefault }
+}
+
+struct AreaSettingsList: Codable {
+    var areas: [AreaSetting]
+}
+
+struct AreaSettingReply: Codable {
+    var area: AreaSetting
 }
 
 struct TaskStatus: Codable, Hashable {
@@ -305,13 +455,24 @@ nonisolated struct NowView: Codable, Hashable, Sendable {
         var becameDue: Int
     }
 
+    nonisolated struct HiddenAreaSummary: Codable, Hashable, Identifiable, Sendable {
+        var area: String
+        var count: Int
+        var oldestSince: String
+        var id: String { area }
+    }
+
     var date: String
     var area: String?
     var areaHidden: Bool? = nil
+    var areaDefaultHidden: Bool? = nil
+    var areaUserHidden: Bool? = nil
     /// Active tasks in the narrowed area not shown on Now (with others, waiting, snoozed, resting).
     /// Optional so snapshots and servers older than PR #47 still decode.
     var areaOtherCount: Int? = nil
     var areas: [String]
+    var hiddenByDefault: [String]? = nil
+    var hiddenAreas: [HiddenAreaSummary]? = nil
     var plan: [PlanRow]
     var newItems: [QueueItem]
     var also: [QueueItem]

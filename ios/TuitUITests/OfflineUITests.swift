@@ -104,9 +104,12 @@ nonisolated final class OfflineUITests: XCTestCase {
         app.launchEnvironment = ["TUIT_SERVER": config.base, "TUIT_TOKEN": config.token, "TUIT_RESET_OFFLINE": "1"]
         app.launch()
 
-        // Tap the hidden area chip on Now -> shows my task and bridges directly to Tasks for the rest.
+        // Hidden area lives in the More dropdown on Now -> pick it to show my task and bridge to Tasks.
+        let moreMenu = app.buttons["area-chip-more"].firstMatch
+        XCTAssertTrue(moreMenu.waitForExistence(timeout: 20))
+        moreMenu.tap()
         let areaChip = app.buttons["#\(area)"].firstMatch
-        XCTAssertTrue(areaChip.waitForExistence(timeout: 20))
+        XCTAssertTrue(areaChip.waitForExistence(timeout: 10))
         areaChip.tap()
         XCTAssertTrue(app.staticTexts[mineTitle].firstMatch.waitForExistence(timeout: 20))
         XCTAssertFalse(app.staticTexts[agentTitle].exists)

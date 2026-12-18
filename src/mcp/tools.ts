@@ -532,16 +532,25 @@ export async function buildMcpServer(
 
   tool(
     "set_area",
-    "Change a household-wide area setting. hidden_by_default: true leaves the area's tasks out of the person's Now and of saved queues that don't name the area in areas (urgent ones still show; Now counts the rest under hidden_areas). Naming the area (now with area, or a queue whose areas include it) shows them. It changes nothing for agents: claim_next, inboxes and queues of an agent's turn are unaffected. Only on the person's say-so.",
+    'Change whether an area is hidden by default for the person you act for (scope: "user", the default) or as the household default for everyone without a personal override (scope: "default"). Pass hidden_by_default: null with scope: "user" to clear the personal override and inherit the area default. Hidden areas stay out of Now, Tasks by default (moved into the More dropdown), and saved queues that don\'t name them (urgent items still show on Now). It changes nothing for agents: claim_next, inboxes and queues of an agent\'s turn are unaffected. Only on the person\'s say-so.',
     z
       .object({
         area: AreaInput.describe('The area, e.g. "security"'),
-        hidden_by_default: z.boolean(),
+        hidden_by_default: z
+          .boolean()
+          .nullable()
+          .describe('true/false, or null with scope: "user" to inherit the household default'),
+        scope: z
+          .enum(["user", "default"])
+          .optional()
+          .describe(
+            '"user" (default) changes only this person; "default" changes the area default for everyone without an override',
+          ),
       })
       .strict(),
     WRITE,
-    async ({ area, hidden_by_default }) => ({
-      area: await board.setArea(p, area, { hidden_by_default }),
+    async ({ area, hidden_by_default, scope }) => ({
+      area: await board.setArea(p, area, { hidden_by_default, scope }),
     }),
   );
 

@@ -65,7 +65,7 @@ test("capturing while looking at tasks with no area files the task without one",
   expect(all.tasks.find((t: { title: string }) => t.title === "ring the vet").area).toBeNull();
 });
 
-test("an area can be hidden from Now on its own page, and Now still says what it holds", async ({
+test("an area can be hidden by default for me, moves into More on Now, and Now still says what it holds", async ({
   page,
   signIn,
   alexApi,
@@ -75,17 +75,84 @@ test("an area can be hidden from Now on its own page, and Now still says what it
   await signIn(page, "alex");
   await page.goto("/?area=security");
 
-  await page.getByRole("button", { name: "Hide #security from Now" }).click();
-  await expect(page.getByRole("button", { name: "Show #security in Now" })).toBeVisible();
+  await page.getByRole("button", { name: "Hide #security by default for me" }).click();
+  await expect(
+    page.getByRole("button", { name: "Show #security by default for me" }),
+  ).toBeVisible();
   await expect(nowRow(page, "bump openssl")).toBeVisible();
   await page.goto("/");
 
   await expect(nowRow(page, "bump openssl")).toHaveCount(0);
   await expect(nowRow(page, "mow the lawn")).toBeVisible();
+  // #security moved out of the primary chip row into the More dropdown.
+  await expect(page.locator("[data-areas] .chips-scroll a", { hasText: "#security" })).toHaveCount(
+    0,
+  );
+  await page.locator("[data-areas-more] > summary").click();
+  await expect(
+    page.locator("[data-areas-more] .chip-menu a", { hasText: "#security" }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "#security: 1 hidden, oldest 0d" }).click();
   await expect(page).toHaveURL(/\?area=security$/);
-  await page.getByRole("button", { name: "Show #security in Now" }).click();
-  await expect(page.getByRole("button", { name: "Hide #security from Now" })).toBeVisible();
+  await page.getByRole("button", { name: "Show #security by default for me" }).click();
+  await expect(
+    page.getByRole("button", { name: "Hide #security by default for me" }),
+  ).toBeVisible();
   await page.goto("/");
   await expect(nowRow(page, "bump openssl")).toBeVisible();
+  await expect(page.locator("[data-areas-more]")).toHaveCount(0);
+});
+
+test("area defaults can be set per area and overridden per user in Settings → Areas", async ({
+  browser,
+  signIn,
+  alexApi,
+}) => {
+  await alexApi.post("/api/tasks", { title: "Mow the lawn", area: "home" });
+  await alexApi.post("/api/tasks", { title: "Upgrade k3s", area: "cluster" });
+
+  const alexCtx = await browser.newContext();
+  const alexPage = await alexCtx.newPage();
+  await signIn(alexPage, "alex");
+
+  // Alex sets #cluster hidden by default for everyone, but shown for Alex.
+  await alexPage.goto("/settings");
+  await alexPage.getByRole("link", { name: "Areas" }).click();
+  await expect(alexPage).toHaveURL(/\/settings\/areas$/);
+  const clusterCard = alexPage.locator('[data-area-setting="cluster"]');
+  const defaultHideBtn = clusterCard
+    .getByRole("group", { name: "#cluster default for everyone" })
+    .getByRole("button", { name: "Hide", exact: true });
+  await defaultHideBtn.click();
+  await expect(defaultHideBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(clusterCard).toContainText("Hidden for you");
+  const personalShowBtn = clusterCard
+    .getByRole("group", { name: "#cluster for you" })
+    .getByRole("button", { name: "Show", exact: true });
+  await personalShowBtn.click();
+  await expect(personalShowBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(clusterCard).toContainText("Shown for you");
+
+  // Alex sees #cluster in the main chip bar and task list on /tasks.
+  await alexPage.goto("/tasks");
+  await expect(
+    alexPage.locator("[data-areas] .chips-scroll a", { hasText: "#cluster" }),
+  ).toBeVisible();
+  await expect(alexPage.locator("main")).toContainText("Upgrade k3s");
+  await alexCtx.close();
+
+  // Sam has #cluster hidden by default (tucked into More), yet can still toggle it on.
+  const samCtx = await browser.newContext();
+  const samPage = await samCtx.newPage();
+  await signIn(samPage, "sam");
+  await samPage.goto("/tasks");
+  await expect(samPage.locator("main")).toContainText("Mow the lawn");
+  await expect(samPage.locator("main")).not.toContainText("Upgrade k3s");
+  await expect(
+    samPage.locator("[data-areas] .chips-scroll a", { hasText: "#cluster" }),
+  ).toHaveCount(0);
+  await samPage.locator("[data-areas-more] > summary").click();
+  await samPage.locator("[data-areas-more] .chip-menu a", { hasText: "#cluster" }).click();
+  await expect(samPage.locator("main")).toContainText("Upgrade k3s");
+  await samCtx.close();
 });
