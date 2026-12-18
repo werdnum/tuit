@@ -332,10 +332,11 @@ struct NowScreen: View {
     private func setAreaHidden(_ target: String, hidden: Bool) async {
         guard let api = session.api else { return }
         do {
-            let _: AreaSettingReply = try await api.patch(
+            let reply: AreaSettingReply = try await api.patch(
                 "/areas/\(target)",
                 SetAreaBody(hiddenByDefault: hidden, scope: "user")
             )
+            try? session.offlineStore?.recordAreaSetting(reply.area)
             session.bumpChangeTick()
         } catch { self.error = session.handle(error) }
         await load()

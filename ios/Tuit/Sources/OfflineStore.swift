@@ -159,16 +159,52 @@ final class OfflineStore {
     }
 
     private func cachedHiddenAreas() -> Set<String> {
-        if let snap = state.snapshots[Self.key("/areas", ["all": "1"])] ?? state.snapshots[Self.key("/areas")],
-           let list = try? API.decoder.decode(AreaSettingsList.self, from: snap.data) {
-            return Set(list.areas.filter(\.hiddenByDefault).map(\.area))
+        var candidates: [(Date, Set<String>)] = []
+        for key in [Self.key("/areas", ["all": "1"]), Self.key("/areas")] {
+            if let snap = state.snapshots[key],
+               let list = try? API.decoder.decode(AreaSettingsList.self, from: snap.data) {
+                candidates.append((snap.savedAt, Set(list.areas.filter(\.hiddenByDefault).map(\.area))))
+            }
         }
         if let snap = state.snapshots[Self.key("/now")],
            let now = try? API.decoder.decode(NowView.self, from: snap.data),
            let hidden = now.hiddenByDefault {
-            return Set(hidden)
+            candidates.append((snap.savedAt, Set(hidden)))
         }
-        return []
+        return candidates.max(by: { $0.0 < $1.0 })?.1 ?? []
+    }
+
+    /// Applies an acknowledged area-setting mutation to cached area/Now snapshots and clears stale
+    /// browse pages so offline synthesis immediately reflects the change.
+    func recordAreaSetting(_ setting: AreaSetting) throws {
+        guard active else { throw CancellationError() }
+        var next = state
+        let nowDate = Date.now
+        for key in [Self.key("/areas", ["all": "1"]), Self.key("/areas")] {
+            guard let snap = next.snapshots[key],
+                  var list = try? API.decoder.decode(AreaSettingsList.self, from: snap.data) else { continue }
+            if let i = list.areas.firstIndex(where: { $0.area == setting.area }) {
+                list.areas[i] = setting
+            } else {
+                list.areas.append(setting)
+                list.areas.sort { $0.area < $1.area }
+            }
+            if let encoded = try? API.encoder.encode(list) {
+                next.snapshots[key] = Snapshot(data: encoded, savedAt: nowDate)
+            }
+        }
+        let nowKey = Self.key("/now")
+        if let snap = next.snapshots[nowKey],
+           var nowView = try? API.decoder.decode(NowView.self, from: snap.data) {
+            var hidden = Set(nowView.hiddenByDefault ?? [])
+            if setting.hiddenByDefault { hidden.insert(setting.area) } else { hidden.remove(setting.area) }
+            nowView.hiddenByDefault = hidden.sorted()
+            if let encoded = try? API.encoder.encode(nowView) {
+                next.snapshots[nowKey] = Snapshot(data: encoded, savedAt: nowDate)
+            }
+        }
+        next.snapshots = next.snapshots.filter { !$0.key.hasPrefix("/browse?") }
+        try commit(next)
     }
 
     private func filterOfflineTasks(

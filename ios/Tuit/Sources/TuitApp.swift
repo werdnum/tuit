@@ -552,6 +552,7 @@ struct AreaSettingsScreen: View {
                 "/areas/\(area)",
                 SetAreaBody(hiddenByDefault: hiddenByDefault, scope: scope)
             )
+            try? session.offlineStore?.recordAreaSetting(reply.area)
             if let i = areas.firstIndex(where: { $0.area == reply.area.area }) {
                 areas[i] = reply.area
             } else {
