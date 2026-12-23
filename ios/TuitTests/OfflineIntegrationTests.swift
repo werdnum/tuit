@@ -118,9 +118,95 @@ struct OfflineIntegrationTests {
         try await mode("online")
         let _: TaskView = try await remote.patch("/tasks/\(created.task.id)", EditBody(title: "Someone else's edit", expectedRevision: created.task.revision))
         try await api.sync()
-        #expect(store.pending.first?.problem?.contains("Someone changed") == true)
+        #expect(store.pending.first?.conflict?.fields == ["title"])
         let current: TaskView = try await remote.get("/tasks/\(created.task.id)")
         #expect(current.task.title == "Someone else's edit")
+    }
+
+    @Test func doneTwiceAndLaterChangesAllSync() async throws {
+        guard let config = try await config() else { return }
+        try await mode("online")
+        let store = OfflineStore(server: config.base, file: FileManager.default.temporaryDirectory.appending(path: "\(UUID())/offline.json"))
+        defer { store.clear() }
+        let api = API(base: URL(string: config.base)!, credentials: .debug(config.token), offlineStore: store)
+        let created: TaskView = try await api.post("/tasks", CaptureBody(title: "Done twice \(UUID())"))
+        let path = "/tasks/\(created.task.id)"
+        let _: TaskView = try await api.get(path)
+        // The widget (no outbox) and then the app, still showing it open, both finish it.
+        let widget = API(base: api.base, credentials: .debug(config.token))
+        let _: TaskView = try await widget.post(path + "/complete", CompleteBody(expectedRevision: created.task.revision))
+        try await mode("offline")
+        for note in [nil, "Vet says Friday"] as [String?] {
+            do {
+                let _: TaskView = try await api.post(path + "/complete", CompleteBody(note: note, expectedRevision: created.task.revision))
+            } catch APIError.queued { }
+        }
+        let later = "Captured after \(UUID())"
+        do { let _: TaskView = try await api.post("/tasks", CaptureBody(title: later)) } catch APIError.queued { }
+        try await mode("online")
+        try await api.sync()
+        #expect(store.pending.isEmpty)
+        let done: TaskView = try await widget.get(path)
+        #expect(done.task.state == "done")
+        #expect(done.activity?.filter { $0.kind == "completion" }.count == 1)
+        #expect(done.activity?.contains { $0.body == "Vet says Friday" } == true)
+        let list: TaskList = try await widget.get("/tasks")
+        #expect(list.tasks.contains { $0.title == later })
+    }
+
+    @Test func offlineWorkOnACaptureAndASnoozeReachTheServer() async throws {
+        guard let config = try await config() else { return }
+        try await mode("online")
+        let store = OfflineStore(server: config.base, file: FileManager.default.temporaryDirectory.appending(path: "\(UUID())/offline.json"))
+        defer { store.clear() }
+        let api = API(base: URL(string: config.base)!, credentials: .debug(config.token), offlineStore: store)
+        let remote = API(base: api.base, credentials: .debug(config.token))
+        let known: TaskView = try await api.post("/tasks", CaptureBody(title: "Snoozed offline \(UUID())"))
+        try await mode("offline")
+        let title = "Packed offline \(UUID())"
+        do { let _: TaskView = try await api.post("/tasks", CaptureBody(title: "Pack")) } catch APIError.queued { }
+        let local = try #require(store.pending.first?.taskID)
+        let page: TaskView = try await api.get("/tasks/" + local)
+        do { let _: TaskView = try await api.patch("/tasks/" + local, EditBody(title: title, expectedRevision: page.task.revision)) } catch APIError.queued { }
+        do { let _: TaskView = try await api.post("/tasks/\(local)/complete", CompleteBody(expectedRevision: page.task.revision)) } catch APIError.queued { }
+        do { let _: TaskView = try await api.post("/tasks/\(known.task.id)/snooze", SnoozeBody(until: "tomorrow")) } catch APIError.queued { }
+        try await mode("online")
+        try await api.sync()
+        #expect(store.pending.isEmpty)
+        let list: TaskList = try await remote.get("/tasks")
+        #expect(list.tasks.filter { $0.title == title }.map(\.state) == ["done"])
+        let snoozed: TaskView = try await remote.get("/tasks/\(known.task.id)")
+        #expect(snoozed.status.snoozedUntil != nil)
+        // The page opened under the stand-in id is now the real task.
+        let same: TaskView = try await api.get("/tasks/" + local)
+        #expect(same.task.title == title)
+    }
+
+    @Test func editsToDifferentFieldsMergeAndTheSameFieldAsks() async throws {
+        guard let config = try await config() else { return }
+        try await mode("online")
+        let store = OfflineStore(server: config.base, file: FileManager.default.temporaryDirectory.appending(path: "\(UUID())/offline.json"))
+        defer { store.clear() }
+        let api = API(base: URL(string: config.base)!, credentials: .debug(config.token), offlineStore: store)
+        let remote = API(base: api.base, credentials: .debug(config.token))
+        let created: TaskView = try await api.post("/tasks", CaptureBody(title: "Merge fixture"))
+        let path = "/tasks/\(created.task.id)"
+        try await mode("offline")
+        do { let _: TaskView = try await api.patch(path, EditBody(brief: "Mine", expectedRevision: created.task.revision)) } catch APIError.queued { }
+        do { let _: TaskView = try await api.patch(path, EditBody(title: "My title", expectedRevision: created.task.revision)) } catch APIError.queued { }
+        try await mode("online")
+        let _: TaskView = try await remote.patch(path, EditBody(title: "Their title", nextAction: "Theirs", expectedRevision: created.task.revision))
+        try await api.sync()
+        let merged: TaskView = try await remote.get(path)
+        #expect(merged.task.brief == "Mine")
+        #expect(merged.task.nextAction == "Theirs")
+        #expect(merged.task.title == "Their title")
+        #expect(store.pending.map { $0.conflict?.fields } == [["title"]])
+        try store.retry(#require(store.pending.first?.id))
+        try await api.sync()
+        #expect(store.pending.isEmpty)
+        let chosen: TaskView = try await remote.get(path)
+        #expect(chosen.task.title == "My title")
     }
 
     @Test func browseEndpointAndNarrowedNowWorkAgainstRealServer() async throws {

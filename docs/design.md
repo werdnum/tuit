@@ -172,7 +172,10 @@ feed shows the human-meaningful kinds; system entries remain visible in the insp
 
 - Every task has a `revision`. Mutations may pass `expected_revision`; a mismatch is a 409 that
   returns the current task. The web UI always sends it, so an agent's retry cannot silently clobber
-  a phone edit.
+  a phone edit. Completing or closing a task that already is that way passes at any revision:
+  there is nothing to clobber, and a second "done" from a stale screen isn't a conflict.
+- A change that waited on an offline device may say when it was made in a `Tuit-As-Of` header
+  (REST only), so dates in words ("tomorrow") mean what they meant then.
 - Mutations may carry an **idempotency key**, scoped to the principal. A replay returns the
   original result without re-applying.
 - **checkpoint** is one transaction: it appends a progress entry and optionally changes next

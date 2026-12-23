@@ -656,8 +656,11 @@ export class Webhooks {
     while (this.kicking) await this.kicking;
   }
 
-  close(): void {
+  /** Stop, letting a POST in flight record its answer so a restart doesn't send it again. */
+  async close(): Promise<void> {
     this.closed = true;
+    await this.idle();
+    // After the last run, which may have scheduled a retry. The next start sends it.
     for (const id of [...this.waiting.keys()]) this.clearBackoff(id);
   }
 
@@ -733,6 +736,7 @@ export class Webhooks {
       const from = Number(row.cursor);
       const r = await watchedChanges(db, p, [watch], from, 20);
       for (const change of r.changes) {
+        if (this.closed) return;
         // A long backlog can outlast the subscription; it ends on time all the same.
         if (row.expires_at <= this.app.clock.now()) return this.drop(row.id);
         const outcome = await this.post(row, t.name, change);

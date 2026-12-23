@@ -89,6 +89,11 @@ struct TaskDetailScreen: View {
     private func content(_ v: TaskView) -> some View {
         let t = v.task
         List {
+            ForEach(session.offlineStore?.pending(for: taskId).filter { $0.problem != nil } ?? []) { change in
+                Section("Needs your choice") {
+                    RefusedChangeView(change: change) { await load() }
+                }
+            }
             Section {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(t.title).font(.title2.weight(.semibold))
@@ -218,9 +223,12 @@ struct TaskDetailScreen: View {
                             Label(a.title.isEmpty ? a.url : a.title, systemImage: "paperclip")
                         }
                         .swipeActions {
-                            Button(role: .destructive) {
-                                Task { await mutate { api, t in try await api.delete("/tasks/\(t.id)/attachments/\(a.id)", RevisionBody(expectedRevision: t.revision)) } }
-                            } label: { Label("Remove", systemImage: "trash") }
+                            // A link that hasn't synced has nothing to remove yet.
+                            if !PendingChange.isLocal(a.id) {
+                                Button(role: .destructive) {
+                                    Task { await mutate { api, t in try await api.delete("/tasks/\(t.id)/attachments/\(a.id)", RevisionBody(expectedRevision: t.revision)) } }
+                                } label: { Label("Remove", systemImage: "trash") }
+                            }
                         }
                     }
                     if !t.isClosed {
@@ -338,7 +346,6 @@ struct TaskDetailScreen: View {
     @ViewBuilder
     private func actions(_ v: TaskView) -> some View {
         let t = v.task
-        let offline = session.offlineStore?.offline == true
         if t.isClosed {
             Section {
                 Button {
@@ -462,7 +469,7 @@ struct TaskDetailScreen: View {
             }
 
             Section {
-                snoozeMenu(v, offline: offline)
+                snoozeMenu(v)
                 Button {
                     Task { await mutate { api, t in try await api.post("/tasks/\(t.id)/pin", PinBody(pinned: !v.status.pinned)) } }
                 } label: {
@@ -472,9 +479,7 @@ struct TaskDetailScreen: View {
                         systemImage: v.status.pinned ? "pin.slash" : "pin",
                         tint: .orange
                     )
-                    .opacity(offline ? 0.45 : 1)
                 }
-                .disabled(offline)
             } header: {
                 Text("For you")
             } footer: {
@@ -503,9 +508,9 @@ struct TaskDetailScreen: View {
         }
     }
 
-    private func snoozeMenu(_ v: TaskView, offline: Bool) -> some View {
+    private func snoozeMenu(_ v: TaskView) -> some View {
         Menu {
-            ForEach([("Tomorrow", "tomorrow"), ("This weekend", "sat"), ("Next week", "mon"), ("In a month", Fmt.day(.now.addingTimeInterval(30 * 86400)))], id: \.1) { label, when in
+            ForEach([("Tomorrow", "tomorrow"), ("This weekend", "next sat"), ("Next week", "next mon"), ("In a month", Fmt.day(.now.addingTimeInterval(30 * 86400)))], id: \.1) { label, when in
                 Button(label) { Task { await snooze(when) } }
             }
             if v.status.snoozedUntil != nil {
@@ -519,9 +524,7 @@ struct TaskDetailScreen: View {
                 tint: .indigo,
                 showMenuIndicator: true
             )
-            .opacity(offline ? 0.45 : 1)
         }
-        .disabled(offline)
     }
 
     @ViewBuilder
@@ -557,7 +560,8 @@ struct TaskDetailScreen: View {
 
     private func load() async {
         guard let api = session.api else { return }
-        if view?.task.id != taskId {
+        // The id a capture was opened with here gives way to the server's once it syncs.
+        if let shown = view?.task.id, shown != taskId, shown != session.offlineStore?.resolve(id: taskId) {
             view = nil
             error = nil
         }
@@ -579,6 +583,8 @@ struct TaskDetailScreen: View {
             error = nil
         } catch APIError.queued {
             error = nil
+        } catch APIError.needsChoice {
+            error = nil // The choice is at the top of this screen.
         } catch {
             self.error = session.handle(error)
         }

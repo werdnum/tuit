@@ -324,17 +324,22 @@ struct OfflineTests {
         #expect(sent == 1)
     }
 
-    @Test func conflictBlocksLaterChangesAndSurvivesRelaunch() async throws {
+    @Test func refusedChangeHoldsBackOnlyItsOwnTask() async throws {
         let store = store()
         defer { store.clear() }
         let first = try store.enqueue(method: "PATCH", path: "/tasks/id", body: body("first"))
-        _ = try store.enqueue(method: "POST", path: "/tasks", body: body("second"))
-        var sent = 0
-        try await store.sync { _ in sent += 1; throw APIError.conflict("Revision changed") }
-        try await store.sync { _ in Issue.record("Conflict was retried automatically"); return response }
-        #expect(sent == 1)
-        #expect(store.pending.count == 2)
+        let second = try store.enqueue(method: "PATCH", path: "/tasks/id", body: body("second"))
+        let other = try store.enqueue(method: "POST", path: "/tasks", body: body("other"))
+        var sent: [String] = []
+        try await store.sync { item in
+            sent.append(item.id)
+            if item.id == first.id { throw APIError.conflict("Revision changed") }
+            return response
+        }
+        #expect(sent == [first.id, other.id])
+        #expect(store.pending.map(\.id) == [first.id, second.id])
         #expect(store.pending.first?.problem?.contains("Revision changed") == true)
+        try await store.sync { _ in Issue.record("Conflict was retried automatically"); return response }
         try store.remove(first.id)
         try await store.sync { _ in return response }
         #expect(store.pending.isEmpty)
@@ -387,7 +392,8 @@ struct OfflineTests {
         #expect(json["idempotency_key"] as? String == body.idempotencyKey)
         #expect(API.canQueue("PATCH", "/tasks/id", data))
         #expect(!API.canQueue("POST", "/now/enough", data))
-        #expect(!API.canQueue("POST", "/tasks/id/snooze", try API.encoder.encode(SnoozeBody(until: "tomorrow"))))
+        #expect(API.canQueue("POST", "/tasks/id/snooze", try API.encoder.encode(SnoozeBody(until: "tomorrow"))))
+        #expect(API.canQueue("POST", "/tasks/id/pin", try API.encoder.encode(PinBody(pinned: true))))
     }
 }
 
@@ -472,6 +478,25 @@ struct OfflineAPITests {
         #expect(store.pending.isEmpty)
     }
 
+    @Test func aSheetOpenedBeforeItsCaptureSyncedSendsTheRealRevision() async throws {
+        let (api, store) = setup()
+        defer { store.clear(); OfflineProtocol.reply = nil }
+        OfflineProtocol.reply = { _ in throw URLError(.notConnectedToInternet) }
+        await #expect(throws: APIError.self) { let _: TaskView = try await api.post("/tasks", CaptureBody(title: "x")) }
+        let standIn = try #require(store.pending.first?.taskID)
+        let data = Data(taskJSON.utf8)
+        OfflineProtocol.reply = { _ in (201, data) }
+        try await api.sync()
+        let real = try API.decoder.decode(TaskView.self, from: data).task
+        OfflineProtocol.reply = { _ in throw URLError(.notConnectedToInternet) }
+        await #expect(throws: APIError.self) {
+            let _: TaskView = try await api.patch("/tasks/" + standIn, EditBody(title: "y", expectedRevision: 0))
+        }
+        #expect(store.pending.first?.path == "/tasks/" + real.id)
+        #expect(store.pending.first?.expectedRevision == real.revision)
+        #expect(store.pending.first?.base != nil)
+    }
+
     @Test func missingViewDoesNotInventAResult() async throws {
         let (api, store) = setup()
         defer { store.clear(); OfflineProtocol.reply = nil }
@@ -492,5 +517,43 @@ struct OfflineAPITests {
             Issue.record("Expected notFound")
         } catch APIError.notFound { }
         #expect(store.cached("/tasks/id") != nil)
+    }
+
+    @Test func aServerThatIsBrieflyDownKeepsTheChangeWaiting() async throws {
+        let (api, store) = setup()
+        defer { store.clear(); OfflineProtocol.reply = nil }
+        OfflineProtocol.reply = { _ in (503, Data("upstream connect error".utf8)) }
+        do {
+            let _: TaskView = try await api.post("/tasks", CaptureBody(title: "mid-deploy"))
+            Issue.record("Reported success during an outage")
+        } catch APIError.queued { }
+        #expect(store.pending.map(\.problem) == [nil])
+        #expect(store.offline)
+    }
+
+    @Test func aRefusedChangeGoesBackToTheFormNotTheOutbox() async throws {
+        let (api, store) = setup()
+        defer { store.clear(); OfflineProtocol.reply = nil }
+        OfflineProtocol.reply = { _ in (400, Data(#"{"error":"invalid","message":"Can't understand time"}"#.utf8)) }
+        do {
+            let _: TaskView = try await api.patch("/tasks/id", EditBody(deadline: "blursday", expectedRevision: 1))
+            Issue.record("Accepted an invalid date")
+        } catch APIError.server(let message) { #expect(message == "Can't understand time") }
+        #expect(store.pending.isEmpty)
+    }
+
+    @Test func aWaitingChangeSaysWhenItWasMade() async throws {
+        let (api, store) = setup()
+        defer { store.clear(); OfflineProtocol.reply = nil }
+        OfflineProtocol.reply = { _ in throw URLError(.notConnectedToInternet) }
+        do { let _: TaskView = try await api.post("/tasks/id/snooze", SnoozeBody(until: "tomorrow")) } catch APIError.queued { }
+        let made = ISO8601DateFormatter().string(from: try #require(store.pending.first?.savedAt))
+        let data = Data(taskJSON.utf8)
+        OfflineProtocol.reply = { request in
+            #expect(request.value(forHTTPHeaderField: "Tuit-As-Of") == made)
+            return (200, data)
+        }
+        try await api.sync()
+        #expect(store.pending.isEmpty)
     }
 }

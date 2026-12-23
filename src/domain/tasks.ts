@@ -601,18 +601,24 @@ export class TaskService {
     expectedRevision: number | undefined,
     claimId: string | undefined,
     now: Date,
+    settled?: (t: Task) => boolean,
   ): Promise<Task> {
-    const t = await this.lockTaskUnchecked(c, p, id, expectedRevision);
+    const t = await this.lockTaskUnchecked(c, p, id, expectedRevision, settled);
     await this.recordWriteOverClaim(c, p, t, claimId, now);
     return t;
   }
 
-  /** Without the claim check, for writes that decide about the claim themselves. */
+  /**
+   * Without the claim check, for writes that decide about the claim themselves. A task that is
+   * already `settled` the way the caller wants passes at any revision: there is nothing to
+   * overwrite, so a second "done" from a stale screen isn't a conflict.
+   */
   private async lockTaskUnchecked(
     c: Queryable,
     p: Principal,
     id: string,
     expectedRevision: number | undefined,
+    settled?: (t: Task) => boolean,
   ): Promise<Task> {
     const r = await c.query(
       `SELECT * FROM tasks t WHERE id = $1 AND ${visibleSql("t", 2)} FOR UPDATE`,
@@ -620,7 +626,7 @@ export class TaskService {
     );
     if (!r.rows[0]) throw new NotFoundError(`No task ${id}`);
     const t = taskFromRow(r.rows[0]);
-    if (expectedRevision !== undefined && expectedRevision !== t.revision) {
+    if (expectedRevision !== undefined && expectedRevision !== t.revision && !settled?.(t)) {
       throw new ConflictError(
         `Task ${id} changed since revision ${expectedRevision} (now ${t.revision}). Re-read it and retry.`,
         t,
@@ -1190,8 +1196,18 @@ export class TaskService {
 
   async complete(p: Principal, id: string, raw: unknown): Promise<Task> {
     const input = CompleteInput.parse(raw ?? {});
+    // With a note there is something to lose, so a stale one is still refused.
+    const settled = (t: Task) => !t.recurrence && t.state === "done" && !input.note;
     return this.mutate(p, input.idempotency_key, async (c, now) => {
-      const t = await this.lockTask(c, p, id, input.expected_revision, input.claim_id, now);
+      const t = await this.lockTask(
+        c,
+        p,
+        id,
+        input.expected_revision,
+        input.claim_id,
+        now,
+        settled,
+      );
       const at = input.at ? (toMoment(input.at, now) as Moment) : null;
       const happened = at ? completionInstant(at) : now;
       if (at && isDate(at) && at.date === local(now).toISODate()) {
@@ -1324,8 +1340,17 @@ export class TaskService {
 
   async close(p: Principal, id: string, raw: unknown): Promise<Task> {
     const input = CloseInput.parse(raw);
+    const settled = (t: Task) => t.state === input.state && !input.reason;
     return this.mutate(p, input.idempotency_key, async (c, now) => {
-      const t = await this.lockTask(c, p, id, input.expected_revision, input.claim_id, now);
+      const t = await this.lockTask(
+        c,
+        p,
+        id,
+        input.expected_revision,
+        input.claim_id,
+        now,
+        settled,
+      );
       if (t.state === input.state) return t;
       await this.settleParts(c, p, t, input.open_parts, now);
       const from = t.state;

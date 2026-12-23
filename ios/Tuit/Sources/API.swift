@@ -4,8 +4,11 @@ enum APIError: LocalizedError {
     /// The token was revoked or has expired: the app must sign in again.
     case unauthenticated
     case queued
+    /// This change and someone else's overlap. It is kept, and the task's screen asks which wins.
+    case needsChoice(String)
     /// Someone else changed the task first (HTTP 409). The caller reloads and shows the message.
-    case conflict(String)
+    /// `current` is the task as the server has it now.
+    case conflict(String, current: TaskItem? = nil)
     /// HTTP 404 (a task is gone/hidden, or an older server lacks a newer endpoint).
     case notFound(String)
     case server(String)
@@ -15,7 +18,8 @@ enum APIError: LocalizedError {
         switch self {
         case .queued: "Saved on this phone. Waiting to sync."
         case .unauthenticated: "You've been signed out. Sign in again."
-        case .conflict(let m): "Someone changed this first. \(m)"
+        case .needsChoice(let m): m
+        case .conflict(let m, _): "Someone changed this first. \(m)"
         case .notFound(let m): m
         case .server(let m): m
         case .transport(let m): m
@@ -68,13 +72,22 @@ struct API {
             let item = try store.enqueue(method: method, path: path, body: encoded)
             if !store.offline { try await sync() }
             if let pending = store.pending.first(where: { $0.id == item.id }) {
-                if let problem = pending.problem { throw APIError.server(problem) }
+                if let problem = pending.problem {
+                    if pending.conflict != nil { throw APIError.needsChoice(problem) }
+                    // Refused while the person is still here to fix it: the form keeps their text.
+                    if pending.rejected == true { try store.remove(item.id) }
+                    throw APIError.server(problem)
+                }
                 throw APIError.queued
             }
             guard let result = store.takeResponse(item.id) else { throw CancellationError() }
             return try Self.decoder.decode(T.self, from: result)
         }
-        if method == "GET", path != "/changes", offlineStore?.offline == true {
+        // Only after queueing: the store needs the stand-in id to know which revision it stood for.
+        let path = offlineStore?.resolve(path: path) ?? path
+        // A capture that hasn't synced has no page on the server to ask for.
+        let unsynced = path.hasPrefix("/tasks/" + PendingChange.localPrefix)
+        if method == "GET", path != "/changes", offlineStore?.offline == true || unsynced {
             guard let data = offlineStore?.cached(path, query: query) else {
                 throw APIError.transport("This view hasn't been saved on this phone yet. Connect to load it.")
             }
@@ -83,9 +96,10 @@ struct API {
         do {
             let data = try await request(method, path, query: query, body: encoded)
             let value = try Self.decoder.decode(T.self, from: data)
-            if method == "GET", path != "/changes" { try? offlineStore?.save(data, path: path, query: query) }
             offlineStore?.setOffline(false)
-            return value
+            guard method == "GET", path != "/changes", let store = offlineStore else { return value }
+            try? store.save(data, path: path, query: query)
+            return try Self.decoder.decode(T.self, from: store.overlaid(data, path: path, query: query))
         } catch APIError.transport(let message) {
             offlineStore?.setOffline(true)
             if method != "GET" { throw APIError.transport(message) }
@@ -99,27 +113,30 @@ struct API {
     static func canQueue(_ method: String, _ path: String, _ body: Data) -> Bool {
         guard path == "/tasks" || path.hasPrefix("/tasks/"),
               let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return false }
-        return json["idempotency_key"] is String
+        // Snooze and pin set a value rather than add to the history, so sending one twice is harmless.
+        return json["idempotency_key"] is String || path.hasSuffix("/snooze") || path.hasSuffix("/pin")
     }
 
     func sync() async throws {
         guard let store = offlineStore else { return }
         try await store.sync { item in
-            try await request(item.method, item.path, body: item.body)
+            try await request(item.method, item.path, body: item.body, asOf: item.savedAt)
         }
     }
 
-    private func request(_ method: String, _ path: String, query: [String: String] = [:], body: Data?) async throws -> Data {
+    private func request(
+        _ method: String, _ path: String, query: [String: String] = [:], body: Data?, asOf: Date? = nil
+    ) async throws -> Data {
         do {
-            return try await attempt(method, path, query: query, body: body, token: credentials.accessToken())
+            return try await attempt(method, path, query: query, body: body, asOf: asOf, token: credentials.accessToken())
         } catch APIError.unauthenticated where credentials.canRefresh {
             let fresh = try await credentials.accessToken(forceRefresh: true)
-            return try await attempt(method, path, query: query, body: body, token: fresh)
+            return try await attempt(method, path, query: query, body: body, asOf: asOf, token: fresh)
         }
     }
 
     private func attempt(
-        _ method: String, _ path: String, query: [String: String], body: Data?, token: String
+        _ method: String, _ path: String, query: [String: String], body: Data?, asOf: Date?, token: String
     ) async throws -> Data {
         var comps = URLComponents(url: base.appending(path: "api" + path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
@@ -128,6 +145,8 @@ struct API {
         req.timeoutInterval = 20
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        // "Tomorrow" means the day after it was tapped, however long the change waited to sync.
+        if let asOf { req.setValue(ISO8601DateFormatter().string(from: asOf), forHTTPHeaderField: "Tuit-As-Of") }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = body
@@ -143,17 +162,29 @@ struct API {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             if status == 401 { throw APIError.unauthenticated }
-            if status == 403 || (status == 404 && path.hasPrefix("/tasks/")) {
-                try offlineStore?.invalidateSnapshots()
+            // Down for a moment (a deploy, a busy gateway), which says nothing about the request.
+            if [408, 429, 502, 503, 504].contains(status) {
+                throw APIError.transport("Tuit isn't answering right now (HTTP \(status)).")
+            }
+            if status == 403 { try offlineStore?.invalidateSnapshots() }
+            let parts = path.split(separator: "/")
+            if status == 404, method == "GET", parts.count == 2, parts[0] == "tasks" {
+                try offlineStore?.forget(taskID: String(parts[1]))
             }
             let message = (try? Self.decoder.decode(APIErrorBody.self, from: data))?.message
                 ?? "Tuit said no (HTTP \(status))."
-            if status == 409 { throw APIError.conflict(message) }
+            if status == 409 {
+                throw APIError.conflict(message, current: (try? Self.decoder.decode(ConflictBody.self, from: data))?.current)
+            }
             if status == 404 { throw APIError.notFound(message) }
             throw APIError.server(message)
         }
         return data
     }
+}
+
+private struct ConflictBody: Decodable {
+    var current: TaskItem
 }
 
 /// Request bodies. Optional fields left nil are omitted, so the server leaves them alone.

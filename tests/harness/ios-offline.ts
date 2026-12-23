@@ -40,7 +40,11 @@ const proxy = createServer(async (req, res) => {
     const body = Buffer.concat(chunks);
     const reply = await fetch(backend.url + req.url, {
       method: req.method,
-      headers: { authorization: `Bearer ${person.token}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${person.token}`,
+        "content-type": "application/json",
+        ...(req.headers["tuit-as-of"] ? { "tuit-as-of": String(req.headers["tuit-as-of"]) } : {}),
+      },
       body: body.length ? body : undefined,
     });
     const data = Buffer.from(await reply.arrayBuffer());

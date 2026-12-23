@@ -58,24 +58,32 @@ remain the server's last assessment until you reconnect. A view that hasn't fini
 shows a clear message instead of an endless spinner.
 
 Capture (including Siri/Shortcuts), notes, edits, handoffs, waiting, completion, skipping,
-closing, reopening and attachment changes are saved to an ordered outbox **before** sending.
-Captures and changes remain visible in Settings → Saved changes across app restarts. They sync
-when the app returns to the foreground, during its regular polling, or with **Sync now**.
-Changes appear in task lists after the server accepts them. Completion preserves when you tapped
-Done, rather than recording the eventual reconnection time.
+closing, reopening, attachments, snooze and pin are saved to an ordered outbox **before**
+sending, and show straight away: a finished task is ticked, an edit reads as edited, and a
+capture can be opened, changed or finished before the server has heard of it. Saved server data
+is never altered; waiting changes are laid over it whenever a screen reads it. They sync when the
+app is on screen, on a background refresh when iOS grants one, or with **Sync now** in
+Settings → Saved changes. Times are kept from when you tapped: "tomorrow" is the day after that,
+not after reconnecting (the `Tuit-As-Of` header).
 
-The request and idempotency key survive retries. Successive edits from the same saved revision
-chain through the server revisions acknowledged for your own changes; every send still checks
-its revision, so another person's intervening edit produces a conflict. A lost response cannot
-create another capture or completion. Conflicts and rejected changes stay visible and stop the
-outbox: review the current task, discard the rejected change and make a new edit. Retry resends
-the original request; it never removes the revision check. Signing out discards saved data and
-unsynced changes, with a confirmation that names that consequence. Snapshots and the outbox
+The other direction resumes from a saved place in the change feed, so coming back online or
+relaunching downloads only the tasks that moved.
+
+The request and idempotency key survive retries, so a lost response cannot create another capture
+or completion. Every edit carries the revision it was made against. If the task has moved on:
+
+- **Already that way** (finished twice, say): the change is dropped, keeping any note it had.
+- **Different things changed:** it is sent again against the current task, so both survive.
+- **The same thing changed:** the task shows both versions, with **Use mine** and **Keep theirs**. An answer to a question that has since been replaced can only be added as a note.
+  Parts of the change that didn't clash are sent either way.
+
+A change waiting for a choice holds back only later changes to the same task. A server that is
+briefly down (502, 503, 504) counts as offline, not as a refusal. Signing out discards saved data
+and unsynced changes, with a confirmation that names that consequence. Snapshots and the outbox
 belong to one sign-in and server, use iOS file protection, and are excluded from backup.
 
-Snooze, pin, Show more and Enough for now still require a connection. Those endpoints do not
-have durable idempotency keys; the app does not silently replay them. Offline search covers only
-successfully downloaded data, and automatic syncing needs the app in the foreground.
+Enough for now, Show more and area settings still require a connection, and so does ticking a task
+off in the Home Screen widget. Offline search covers only successfully downloaded data.
 
 ### Offline tests
 

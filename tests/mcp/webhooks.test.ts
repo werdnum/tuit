@@ -73,6 +73,8 @@ class Receiver {
   /** Statuses to answer deliveries with, in turn; 200 once they run out. */
   failWith: number[] = [];
   echoChallenge = true;
+  /** How long to take answering a delivery. */
+  answerAfterMs = 0;
   private waiters: (() => void)[] = [];
   private readonly http: Server;
   readonly url: string;
@@ -109,8 +111,8 @@ class Receiver {
       res.end(JSON.stringify({ challenge: this.echoChallenge ? json.challenge : "nope" }));
       return;
     }
-    res.writeHead(this.failWith.shift() ?? 200);
-    res.end();
+    const status = this.failWith.shift() ?? 200;
+    setTimeout(() => res.writeHead(status).end(), this.answerAfterMs);
   }
 
   deliveries(): Received[] {
@@ -504,6 +506,8 @@ test("a declared webhook delivers without subscribing, rotates its secret, and e
     url: receiver.url,
     secret_env: "TICKLE_SECRET",
   };
+  // Each restart below lands while a delivery is still being answered; it must not be sent again.
+  receiver.answerAfterMs = 500;
   await declare([entry], { TICKLE_SECRET: first });
 
   const { task: a } = await alex.post("/api/tasks", { title: "Book the dentist" });
@@ -523,6 +527,7 @@ test("a declared webhook delivers without subscribing, rotates its secret, and e
   const got = await receiver.waitFor(2);
   expect(got).toHaveLength(2);
   const rotated = got[1] as Received;
+  expect(rotated.json.data.task.title).toBe("Renew the passport");
   expect(verifySignature(rotated, second)).toBe(true);
   expect(verifySignature(rotated, first)).toBe(true);
   expect(rotated.headers["x-mcp-subscription-id"]).toBe(

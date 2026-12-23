@@ -13,6 +13,7 @@
 		059E46409D7F5F81AEC566A5 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = A866555149843BAF61AD2026 /* API.swift */; };
 		0F5EBCB4504B7C802C274AFF /* WatchSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68FF26F103846455F5787B2B /* WatchSync.swift */; };
 		1135EF840EA562742D521CDD /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02057653338FB9691E6FB8D /* Keychain.swift */; };
+		1139D649F5A2A478896E06F3 /* OfflineMergeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D4C53A3FCB893D3D0ADBE8C /* OfflineMergeTests.swift */; };
 		1139D649F5A2A478896E06F2 /* OfflineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D4C53A3FCB893D3D0ADBE8B /* OfflineTests.swift */; };
 		133ACA713234941E48C9EB56 /* TuitWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FA65ABCF6E33E8B30745967 /* TuitWatchApp.swift */; };
 		15408B7BA31693038A67E88C /* Credentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECE314DE53727EF8B6D90C6F /* Credentials.swift */; };
@@ -61,7 +62,9 @@
 		C3884A00D869758AA283A8F6 /* WidgetAccessoryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A405AF857F958569A9F57FE /* WidgetAccessoryViews.swift */; };
 		C64454B8242C0D08E4143FEF /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 702B5BDCD31A0183B5D8E6EE /* Models.swift */; };
 		C6D902388A32D153F9C8C167 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = A866555149843BAF61AD2026 /* API.swift */; };
+		C826A1FA27A3B2E1C8F57B91 /* OfflineChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BABE66F7FC18457D503C7BB /* OfflineChanges.swift */; };
 		C826A1FA27A3B2E1C8F57B90 /* OfflineStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BABE66F7FC18457D503C7BA /* OfflineStore.swift */; };
+		CE52738BA40DCD2A2C8B6C70 /* OfflineChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BABE66F7FC18457D503C7BB /* OfflineChanges.swift */; };
 		CE52738BA40DCD2A2C8B6C6F /* OfflineStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BABE66F7FC18457D503C7BA /* OfflineStore.swift */; };
 		CF3EC7D0BC6D3E5E69BC68C3 /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA626FD9E98F20BEE7A35111 /* Sheets.swift */; };
 		D0777D94563D1A53B67FB53E /* WidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9288C248C6917F14E793F979 /* WidgetTests.swift */; };
@@ -239,9 +242,11 @@
 		750AF4453B89AC78E66B782B /* TuitWatchWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TuitWatchWidgets.entitlements; sourceTree = "<group>"; };
 		7B5C654DC25F7A724B332880 /* TuitApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuitApp.swift; sourceTree = "<group>"; };
 		80AB2C32FF6740FA218C3474 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		8D4C53A3FCB893D3D0ADBE8C /* OfflineMergeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineMergeTests.swift; sourceTree = "<group>"; };
 		8D4C53A3FCB893D3D0ADBE8B /* OfflineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineTests.swift; sourceTree = "<group>"; };
 		9288C248C6917F14E793F979 /* WidgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetTests.swift; sourceTree = "<group>"; };
 		9534803CC26812491D9E4F3D /* WatchNowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchNowView.swift; sourceTree = "<group>"; };
+		9BABE66F7FC18457D503C7BB /* OfflineChanges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineChanges.swift; sourceTree = "<group>"; };
 		9BABE66F7FC18457D503C7BA /* OfflineStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineStore.swift; sourceTree = "<group>"; };
 		9EC1DAC11121ABFDE2D83360 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		A160032DA9AEF184ADA87852 /* TasksScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksScreen.swift; sourceTree = "<group>"; };
@@ -341,6 +346,7 @@
 			children = (
 				D6FDDF7DA019D9268DE2F26F /* ModelTests.swift */,
 				03F3D2FD310F42161F708B92 /* OfflineIntegrationTests.swift */,
+				8D4C53A3FCB893D3D0ADBE8C /* OfflineMergeTests.swift */,
 				8D4C53A3FCB893D3D0ADBE8B /* OfflineTests.swift */,
 				9288C248C6917F14E793F979 /* WidgetTests.swift */,
 			);
@@ -386,6 +392,7 @@
 				F6253FAE10E5334AF4740DA3 /* Notifications.swift */,
 				747F5B61516EE8749F7AC0F4 /* NowScreen.swift */,
 				D4249A281BA28891066A4417 /* OfflineStatus.swift */,
+				9BABE66F7FC18457D503C7BB /* OfflineChanges.swift */,
 				9BABE66F7FC18457D503C7BA /* OfflineStore.swift */,
 				9EC1DAC11121ABFDE2D83360 /* Session.swift */,
 				DA626FD9E98F20BEE7A35111 /* Sheets.swift */,
@@ -800,6 +807,7 @@
 				3BEBE7C60014751AEDE62671 /* Notifications.swift in Sources */,
 				87AA386DDAC9C0E78979ED9A /* NowScreen.swift in Sources */,
 				8462E1D8318294E3EBF3D359 /* OfflineStatus.swift in Sources */,
+				CE52738BA40DCD2A2C8B6C70 /* OfflineChanges.swift in Sources */,
 				CE52738BA40DCD2A2C8B6C6F /* OfflineStore.swift in Sources */,
 				28F92A3CFF1C46EBCD508269 /* Session.swift in Sources */,
 				CF3EC7D0BC6D3E5E69BC68C3 /* Sheets.swift in Sources */,
@@ -825,6 +833,7 @@
 				46D72BFBFFE45C849FD8BAB3 /* Formatting.swift in Sources */,
 				1135EF840EA562742D521CDD /* Keychain.swift in Sources */,
 				DBED6D3FE8C017E2B9EBDB28 /* Models.swift in Sources */,
+				C826A1FA27A3B2E1C8F57B91 /* OfflineChanges.swift in Sources */,
 				C826A1FA27A3B2E1C8F57B90 /* OfflineStore.swift in Sources */,
 				F4A9A021EB2D7C5E298D5FFE /* TuitNowWidget.swift in Sources */,
 				16CD2AF1DD328980969232D4 /* TuitWidgetsBundle.swift in Sources */,
@@ -838,6 +847,7 @@
 			files = (
 				A0DAE0EE057EF6DB0CFF35BC /* ModelTests.swift in Sources */,
 				B3F6299C7F7DC3996C8AF3C2 /* OfflineIntegrationTests.swift in Sources */,
+				1139D649F5A2A478896E06F3 /* OfflineMergeTests.swift in Sources */,
 				1139D649F5A2A478896E06F2 /* OfflineTests.swift in Sources */,
 				D0777D94563D1A53B67FB53E /* WidgetTests.swift in Sources */,
 			);
