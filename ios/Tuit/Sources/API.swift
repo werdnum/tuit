@@ -67,7 +67,6 @@ struct API {
         _ method: String, _ path: String, query: [String: String] = [:], body: B?
     ) async throws -> T {
         let encoded = try body.map { try Self.encoder.encode($0) }
-        let path = offlineStore?.resolve(path: path) ?? path
         if method != "GET", let store = offlineStore, let encoded,
            Self.canQueue(method, path, encoded) {
             let item = try store.enqueue(method: method, path: path, body: encoded)
@@ -84,6 +83,8 @@ struct API {
             guard let result = store.takeResponse(item.id) else { throw CancellationError() }
             return try Self.decoder.decode(T.self, from: result)
         }
+        // Only after queueing: the store needs the stand-in id to know which revision it stood for.
+        let path = offlineStore?.resolve(path: path) ?? path
         // A capture that hasn't synced has no page on the server to ask for.
         let unsynced = path.hasPrefix("/tasks/" + PendingChange.localPrefix)
         if method == "GET", path != "/changes", offlineStore?.offline == true || unsynced {

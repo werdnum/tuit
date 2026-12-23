@@ -318,10 +318,9 @@ final class Session {
         }
         let list: TaskList = try await api.get("/tasks")
         guard !store.offline else { return false }
-        // A parent's page shows its parts, which move without it.
-        let parents = Set(list.tasks.filter { changed.contains($0.id) }.compactMap(\.parentId))
+        let parts = Dictionary(grouping: list.tasks.filter { $0.parentId != nil && !PendingChange.isLocal($0.id) }) { $0.parentId! }
         for task in list.tasks where !PendingChange.isLocal(task.id) {
-            guard changed.contains(task.id) || parents.contains(task.id) || store.needsDetail(task) else { continue }
+            guard changed.contains(task.id) || store.needsDetail(task, parts: parts[task.id] ?? []) else { continue }
             try Task.checkCancellation()
             do {
                 let _: TaskView = try await api.get("/tasks/\(task.id)")

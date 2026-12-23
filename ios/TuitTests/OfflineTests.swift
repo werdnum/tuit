@@ -478,6 +478,25 @@ struct OfflineAPITests {
         #expect(store.pending.isEmpty)
     }
 
+    @Test func aSheetOpenedBeforeItsCaptureSyncedSendsTheRealRevision() async throws {
+        let (api, store) = setup()
+        defer { store.clear(); OfflineProtocol.reply = nil }
+        OfflineProtocol.reply = { _ in throw URLError(.notConnectedToInternet) }
+        await #expect(throws: APIError.self) { let _: TaskView = try await api.post("/tasks", CaptureBody(title: "x")) }
+        let standIn = try #require(store.pending.first?.taskID)
+        let data = Data(taskJSON.utf8)
+        OfflineProtocol.reply = { _ in (201, data) }
+        try await api.sync()
+        let real = try API.decoder.decode(TaskView.self, from: data).task
+        OfflineProtocol.reply = { _ in throw URLError(.notConnectedToInternet) }
+        await #expect(throws: APIError.self) {
+            let _: TaskView = try await api.patch("/tasks/" + standIn, EditBody(title: "y", expectedRevision: 0))
+        }
+        #expect(store.pending.first?.path == "/tasks/" + real.id)
+        #expect(store.pending.first?.expectedRevision == real.revision)
+        #expect(store.pending.first?.base != nil)
+    }
+
     @Test func missingViewDoesNotInventAResult() async throws {
         let (api, store) = setup()
         defer { store.clear(); OfflineProtocol.reply = nil }

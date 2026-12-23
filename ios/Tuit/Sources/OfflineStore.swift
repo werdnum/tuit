@@ -326,9 +326,13 @@ final class OfflineStore {
         try commit(next)
     }
 
-    /// Whether the saved detail is missing or older than the task in the saved list.
-    func needsDetail(_ task: TaskItem) -> Bool {
-        savedTask(task.id, path: "/tasks/" + task.id)?.revision != task.revision
+    /// Whether the saved detail is missing, or differs from the full list in the task or its parts.
+    /// Parts change, join and leave without touching their parent.
+    func needsDetail(_ task: TaskItem, parts: [TaskItem]) -> Bool {
+        guard let view = state.snapshots[Self.key("/tasks/" + task.id)]
+            .flatMap({ try? API.decoder.decode(TaskView.self, from: $0.data) }) else { return true }
+        func versions(_ tasks: [TaskItem]) -> Set<String> { Set(tasks.map { "\($0.id) \($0.revision)" }) }
+        return view.task.revision != task.revision || versions(view.parts ?? []) != versions(parts)
     }
 
     func clear() {

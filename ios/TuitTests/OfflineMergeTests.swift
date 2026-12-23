@@ -281,10 +281,23 @@ struct OfflineMergeTests {
         let now: NowView = try read(store, "/now")
         #expect(now.plan.map(\.id) == ["other"])
         #expect(store.cursor == "12")
-        #expect(try !store.needsDetail(task { $0.id = "other" }))
-        #expect(try store.needsDetail(task { $0.id = "other"; $0.revision += 1 }))
+        #expect(try !store.needsDetail(task { $0.id = "other" }, parts: []))
+        #expect(try store.needsDetail(task { $0.id = "other"; $0.revision += 1 }, parts: []))
         try store.invalidateSnapshots()
         #expect(store.cursor == nil)
+    }
+
+    @Test func aParentIsRefreshedWhenAPartMovesOrLeaves() throws {
+        let parent = try task()
+        let part = try task { $0.id = "part"; $0.parentId = id }
+        let store = try store([parent, part])
+        defer { store.clear() }
+        var view = TaskView(task: parent, status: .unknown)
+        view.parts = [part]
+        try store.save(API.encoder.encode(view), path: "/tasks/" + id)
+        #expect(!store.needsDetail(parent, parts: [part]))
+        #expect(try store.needsDetail(parent, parts: [task { $0.id = "part"; $0.revision += 1 }]))
+        #expect(store.needsDetail(parent, parts: []))
     }
 
     @Test func weekdaysReadTheWayTheServerReadsThem() throws {
