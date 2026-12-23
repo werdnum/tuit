@@ -281,8 +281,8 @@ struct OfflineMergeTests {
         let now: NowView = try read(store, "/now")
         #expect(now.plan.map(\.id) == ["other"])
         #expect(store.cursor == "12")
-        #expect(try store.staleDetails(in: [task { $0.id = "other" }], changed: []).isEmpty)
-        #expect(try store.staleDetails(in: [task { $0.id = "other"; $0.revision += 1 }], changed: []).count == 1)
+        #expect(try store.staleDetails(in: [task { $0.id = "other" }], changed: [], now: nil).isEmpty)
+        #expect(try store.staleDetails(in: [task { $0.id = "other"; $0.revision += 1 }], changed: [], now: nil).count == 1)
         try store.invalidateSnapshots()
         #expect(store.cursor == nil)
     }
@@ -298,7 +298,7 @@ struct OfflineMergeTests {
         view.parts = [part]
         try store.save(API.encoder.encode(view), path: "/tasks/" + id)
         func stale(_ tasks: [TaskItem], _ changed: Set<String>) -> Set<String> {
-            Set(store.staleDetails(in: tasks, changed: changed).map(\.id))
+            Set(store.staleDetails(in: tasks, changed: changed, now: nil).map(\.id))
         }
         let all = [parent, part, blocked, other]
         #expect(stale(all, []) == [])
@@ -309,6 +309,25 @@ struct OfflineMergeTests {
         // It left one parent for another: both pages change.
         let moved = try task { $0.id = "part"; $0.parentId = "other"; $0.revision += 1 }
         #expect(stale([parent, moved, blocked, other], ["part"]) == [id, "part", "blocked", "other"])
+    }
+
+    @Test func pinsAndSnoozesMadeElsewhereRefreshThePage() throws {
+        let one = try task()
+        let store = try store([one])
+        defer { store.clear() }
+        func stale(_ change: (inout QueueItem) -> Void) -> Bool {
+            var now = now([one])
+            change(&now.plan[0].item)
+            return !store.staleDetails(in: [one], changed: [], now: now).isEmpty
+        }
+        #expect(!stale { _ in })
+        #expect(stale { $0.pinned = true })
+        #expect(stale { $0.snoozedUntil = "2999-01-01T00:00:00Z" })
+        #expect(store.staleDetails(in: [one], changed: [], now: now([])).isEmpty)
+        var status = TaskStatus.unknown
+        status.pinned = true
+        try store.save(API.encoder.encode(TaskView(task: one, status: status)), path: "/tasks/" + id)
+        #expect(store.staleDetails(in: [one], changed: [], now: now([])).count == 1)
     }
 
     @Test func unsnoozingBringsATaskBackToNow() throws {

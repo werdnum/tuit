@@ -313,12 +313,11 @@ final class Session {
     /// and search work on a trip. False when the connection dropped part-way.
     private func refreshSaved(changed: Set<String>) async throws -> Bool {
         guard let api, let store = offlineStore else { return false }
-        if let now: NowView = try? await api.get("/now") {
-            publishNow(now)
-        }
+        let now: NowView? = try? await api.get("/now")
+        if let now { publishNow(now) }
         let list: TaskList = try await api.get("/tasks")
         guard !store.offline else { return false }
-        for task in store.staleDetails(in: list.tasks, changed: changed) {
+        for task in store.staleDetails(in: list.tasks, changed: changed, now: now) {
             try Task.checkCancellation()
             do {
                 let _: TaskView = try await api.get("/tasks/\(task.id)")

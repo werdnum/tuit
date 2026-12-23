@@ -330,7 +330,10 @@ final class OfflineStore {
     /// A page also shows tasks linked to it (its parent, parts and blockers), and those change
     /// without touching it. So a page that mentions a changed task counts, as does one a changed
     /// task now points at.
-    func staleDetails(in tasks: [TaskItem], changed: Set<String>) -> [TaskItem] {
+    /// Pins and snoozes made elsewhere aren't in the feed at all; `now` gives them away. One it
+    /// doesn't show (a snoozed task isn't on Now) stays as saved until its page is opened online.
+    func staleDetails(in tasks: [TaskItem], changed: Set<String>, now: NowView?) -> [TaskItem] {
+        let onNow = now.map { Dictionary($0.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
         let linked = tasks.filter { changed.contains($0.id) }.flatMap { [$0.parentId, $0.waiting?.taskId].compactMap { $0 } }
         let stale = changed.union(linked)
         return tasks.filter { task in
@@ -338,6 +341,11 @@ final class OfflineStore {
             guard !stale.contains(task.id), let page = state.snapshots[Self.key("/tasks/" + task.id)],
                   let view = savedView(task.id), view.task.revision == task.revision
             else { return true }
+            if let onNow {
+                let item = onNow[task.id]
+                if view.status.pinned != (item?.pinned ?? false) { return true }
+                if let item, item.snoozedUntil != view.status.snoozedUntil { return true }
+            }
             guard !changed.isEmpty else { return false }
             let words = String(decoding: page.data, as: UTF8.self).split { !($0.isLetter || $0.isNumber) }
             return words.contains { changed.contains(String($0)) }
