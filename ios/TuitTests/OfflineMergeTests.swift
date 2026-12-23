@@ -281,23 +281,51 @@ struct OfflineMergeTests {
         let now: NowView = try read(store, "/now")
         #expect(now.plan.map(\.id) == ["other"])
         #expect(store.cursor == "12")
-        #expect(try !store.needsDetail(task { $0.id = "other" }, parts: []))
-        #expect(try store.needsDetail(task { $0.id = "other"; $0.revision += 1 }, parts: []))
+        #expect(try store.staleDetails(in: [task { $0.id = "other" }], changed: []).isEmpty)
+        #expect(try store.staleDetails(in: [task { $0.id = "other"; $0.revision += 1 }], changed: []).count == 1)
         try store.invalidateSnapshots()
         #expect(store.cursor == nil)
     }
 
-    @Test func aParentIsRefreshedWhenAPartMovesOrLeaves() throws {
+    @Test func pagesThatShowAChangedTaskAreRefreshedToo() throws {
         let parent = try task()
         let part = try task { $0.id = "part"; $0.parentId = id }
-        let store = try store([parent, part])
+        let blocked = try task { $0.id = "blocked"; $0.waiting = Waiting(kind: "task", for: "", taskId: "part", since: "2026-09-30T00:00:00Z") }
+        let other = try task { $0.id = "other" }
+        let store = try store([parent, part, blocked, other])
         defer { store.clear() }
         var view = TaskView(task: parent, status: .unknown)
         view.parts = [part]
         try store.save(API.encoder.encode(view), path: "/tasks/" + id)
-        #expect(!store.needsDetail(parent, parts: [part]))
-        #expect(try store.needsDetail(parent, parts: [task { $0.id = "part"; $0.revision += 1 }]))
-        #expect(store.needsDetail(parent, parts: []))
+        func stale(_ tasks: [TaskItem], _ changed: Set<String>) -> Set<String> {
+            Set(store.staleDetails(in: tasks, changed: changed).map(\.id))
+        }
+        let all = [parent, part, blocked, other]
+        #expect(stale(all, []) == [])
+        #expect(stale(all, ["other"]) == ["other"])
+        // The parent's title is on its part's page.
+        #expect(stale(all, [id]) == [id, "part"])
+        #expect(stale(all, ["part"]) == [id, "part", "blocked"])
+        // It left one parent for another: both pages change.
+        let moved = try task { $0.id = "part"; $0.parentId = "other"; $0.revision += 1 }
+        #expect(stale([parent, moved, blocked, other], ["part"]) == [id, "part", "blocked", "other"])
+    }
+
+    @Test func unsnoozingBringsATaskBackToNow() throws {
+        let gone = try task()
+        let later = try task { $0.id = "later"; $0.availableFrom = .date("2999-01-01") }
+        let store = try store([gone, later])
+        defer { store.clear() }
+        try store.save(API.encoder.encode(now([])), path: "/now")
+        var status = TaskStatus.unknown
+        status.snoozedUntil = "2999-01-01T00:00:00Z"
+        for task in [gone, later] { try store.save(API.encoder.encode(TaskView(task: task, status: status)), path: "/tasks/" + task.id) }
+        try add(store, "PATCH", "/tasks/" + id, EditBody(brief: "x", expectedRevision: gone.revision))
+        var shown: NowView = try read(store, "/now")
+        #expect(shown.items.isEmpty)
+        for task in [gone, later] { try add(store, "POST", "/tasks/\(task.id)/snooze", SnoozeBody(until: nil)) }
+        shown = try read(store, "/now")
+        #expect(shown.items.map(\.id) == [id])
     }
 
     @Test func weekdaysReadTheWayTheServerReadsThem() throws {

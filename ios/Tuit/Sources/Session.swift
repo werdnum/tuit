@@ -318,9 +318,7 @@ final class Session {
         }
         let list: TaskList = try await api.get("/tasks")
         guard !store.offline else { return false }
-        let parts = Dictionary(grouping: list.tasks.filter { $0.parentId != nil && !PendingChange.isLocal($0.id) }) { $0.parentId! }
-        for task in list.tasks where !PendingChange.isLocal(task.id) {
-            guard changed.contains(task.id) || store.needsDetail(task, parts: parts[task.id] ?? []) else { continue }
+        for task in store.staleDetails(in: list.tasks, changed: changed) {
             try Task.checkCancellation()
             do {
                 let _: TaskView = try await api.get("/tasks/\(task.id)")

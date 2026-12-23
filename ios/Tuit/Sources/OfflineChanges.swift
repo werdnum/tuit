@@ -108,6 +108,25 @@ struct PendingChange: Codable, Identifiable {
     }
 }
 
+private extension Moment {
+    /// Whether it has begun, as far as this phone can tell.
+    var hasStarted: Bool {
+        switch self {
+        case .date(let day): day <= Fmt.day(.now)
+        case .at(let text): Fmt.date(text).map { $0 <= .now } ?? false
+        }
+    }
+}
+
+extension TaskItem {
+    /// Whether this person could act on it now. Routines are left to the server, which knows
+    /// when they rest.
+    func isReady(for me: String) -> Bool {
+        state == "open" && (nextActor == .user(me) || nextActor == .anyone) && claim == nil && recurrence == nil
+            && openPartCount == 0 && availableFrom?.hasStarted ?? true
+    }
+}
+
 // MARK: Showing a change before it syncs
 
 extension PendingChange {
@@ -268,11 +287,11 @@ extension PendingChange {
     }
 
     /// Where a changed task belongs on Now. Finishing leaves it ticked in place; passing it on,
-    /// snoozing or closing it takes it off.
+    /// snoozing or closing it takes it off. Nil when none of the changes bear on that.
     enum NowPlace { case stays, ticked, gone }
 
-    static func nowPlace(_ task: TaskItem, after changes: [PendingChange], me: String) -> NowPlace {
-        var place = NowPlace.stays
+    static func nowPlace(_ task: TaskItem, after changes: [PendingChange], me: String) -> NowPlace? {
+        var place: NowPlace?
         for change in changes {
             switch change.operation {
             case .complete: place = .ticked

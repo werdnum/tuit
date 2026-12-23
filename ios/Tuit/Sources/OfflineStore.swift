@@ -326,13 +326,22 @@ final class OfflineStore {
         try commit(next)
     }
 
-    /// Whether the saved detail is missing, or differs from the full list in the task or its parts.
-    /// Parts change, join and leave without touching their parent.
-    func needsDetail(_ task: TaskItem, parts: [TaskItem]) -> Bool {
-        guard let view = state.snapshots[Self.key("/tasks/" + task.id)]
-            .flatMap({ try? API.decoder.decode(TaskView.self, from: $0.data) }) else { return true }
-        func versions(_ tasks: [TaskItem]) -> Set<String> { Set(tasks.map { "\($0.id) \($0.revision)" }) }
-        return view.task.revision != task.revision || versions(view.parts ?? []) != versions(parts)
+    /// The tasks whose saved page is missing or out of date, given the ids the feed says changed.
+    /// A page also shows tasks linked to it (its parent, parts and blockers), and those change
+    /// without touching it. So a page that mentions a changed task counts, as does one a changed
+    /// task now points at.
+    func staleDetails(in tasks: [TaskItem], changed: Set<String>) -> [TaskItem] {
+        let linked = tasks.filter { changed.contains($0.id) }.flatMap { [$0.parentId, $0.waiting?.taskId].compactMap { $0 } }
+        let stale = changed.union(linked)
+        return tasks.filter { task in
+            guard !Pending.isLocal(task.id) else { return false }
+            guard !stale.contains(task.id), let page = state.snapshots[Self.key("/tasks/" + task.id)],
+                  let view = savedView(task.id), view.task.revision == task.revision
+            else { return true }
+            guard !changed.isEmpty else { return false }
+            let words = String(decoding: page.data, as: UTF8.self).split { !($0.isLetter || $0.isNumber) }
+            return words.contains { changed.contains(String($0)) }
+        }
     }
 
     func clear() {
@@ -547,7 +556,7 @@ final class OfflineStore {
                 !key.hasPrefix("/browse?") && (!key.hasPrefix("/tasks?") || key == listKey)
             }
         }
-        let place = task.isClosed && changes.isEmpty ? .gone : Pending.nowPlace(task, after: changes, me: me)
+        let place = task.isClosed && changes.isEmpty ? .gone : Pending.nowPlace(task, after: changes, me: me) ?? .stays
         for (key, saved) in next.snapshots where key.hasPrefix("/now?") {
             guard var now = try? API.decoder.decode(NowView.self, from: saved.data) else { continue }
             now.update(task, pinned: status?.pinned, place: place)
@@ -609,14 +618,14 @@ extension OfflineStore {
     /// really is, next to the choice. A refused capture stays, because it exists nowhere else.
     private var shown: [Pending] { state.pending.filter { $0.problem == nil || $0.operation == .create } }
 
-    private func savedTask(_ id: String, path: String) -> TaskItem? {
-        state.snapshots[Self.key(path)].flatMap { try? API.decoder.decode(TaskView.self, from: $0.data) }?.task
+    private func savedView(_ id: String) -> TaskView? {
+        state.snapshots[Self.key("/tasks/" + id)].flatMap { try? API.decoder.decode(TaskView.self, from: $0.data) }
     }
 
     /// The task as the server last sent it, optionally only at an exact revision.
     private func savedTask(_ id: String, revision: Int?) -> TaskItem? {
         func fits(_ task: TaskItem) -> Bool { task.id == id && (revision == nil || task.revision == revision) }
-        if let task = savedTask(id, path: "/tasks/" + id), fits(task) { return task }
+        if let task = savedView(id)?.task, fits(task) { return task }
         if let list = state.snapshots[Self.key("/tasks")].flatMap({ try? API.decoder.decode(TaskList.self, from: $0.data) }),
            let task = list.tasks.first(where: fits) { return task }
         for (key, saved) in state.snapshots {
@@ -705,13 +714,26 @@ extension OfflineStore {
             status.pinned = item.pinned
             for change in changes { change.apply(to: &status) }
             let task = laidOver(item.task)
-            now.update(task, pinned: status.pinned, place: Pending.nowPlace(task, after: changes, me: me))
+            now.update(task, pinned: status.pinned, place: Pending.nowPlace(task, after: changes, me: me) ?? .stays)
+        }
+        func inView(_ task: TaskItem) -> Bool {
+            now.area.map { $0 == (task.area ?? "none") } ?? !(now.hiddenByDefault ?? []).contains(task.area ?? "none")
+        }
+        func item(_ task: TaskItem, pinned: Bool = false) -> QueueItem {
+            QueueItem(task: task, why: "", label: "", urgent: false, stale: false, snoozedUntil: nil, pinned: pinned)
         }
         for capture in shown where capture.operation == .create {
             let task = laidOver(capture.capturedTask(me: me))
-            let inView = now.area.map { $0 == (task.area ?? "none") } ?? !(now.hiddenByDefault ?? []).contains(task.area ?? "none")
-            guard inView, !task.isClosed, Pending.nowPlace(task, after: changes(to: task.id), me: me) == .stays else { continue }
-            now.newItems.append(QueueItem(task: task, why: "", label: "", urgent: false, stale: false, snoozedUntil: nil, pinned: false))
+            guard inView(task), !task.isClosed, Pending.nowPlace(task, after: changes(to: task.id), me: me) ?? .stays == .stays
+            else { continue }
+            now.newItems.append(item(task))
+        }
+        // Unsnoozed, reopened or taken back: a task that wasn't on Now may belong there again.
+        for id in ids.subtracting(now.items.map(\.id)).sorted() {
+            guard let view = savedView(id).map(overlay), view.status.snoozedUntil == nil, inView(view.task),
+                  Pending.nowPlace(view.task, after: changes(to: id), me: me) == .stays, view.task.isReady(for: me)
+            else { continue }
+            now.also.append(item(view.task, pinned: view.status.pinned))
         }
         return now
     }
