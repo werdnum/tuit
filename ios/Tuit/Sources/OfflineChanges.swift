@@ -484,7 +484,7 @@ extension PendingChange {
             if current.state == json["state"] as? String { return .satisfied }
             return current.isClosed ? .conflict(["state"]) : .rebase
         case .reopen:
-            if !current.isClosed { return .satisfied }
+            if current.state == "open" { return .satisfied }
             return changedElsewhere("state") ? .conflict(["state"]) : .rebase
         case .skip: return changedElsewhere("routine") ? .satisfied : .rebase
         case .detach(let id): return current.attachments.contains { $0.id == id } ? .rebase : .satisfied

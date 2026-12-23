@@ -393,6 +393,24 @@ struct OfflineMergeTests {
         #expect(shown.plan.first?.done == false)
     }
 
+    @Test func reopeningClashesWithWaitingButNotWithReopening() throws {
+        let closed = try task { $0.state = "done" }
+        let change = PendingChange(method: "POST", path: "/tasks/\(id)/reopen", body: try API.encoder.encode(RevisionBody()), base: closed)
+        #expect(try change.merge(onto: task()) == .satisfied)
+        #expect(try change.merge(onto: task { $0.state = "waiting" }) == .conflict(["state"]))
+    }
+
+    @Test func manyClashesEachGetTheirChoice() async throws {
+        let tasks = try (1...8).map { n in try task { $0.id = "t\(n)" } }
+        let store = try store(tasks)
+        defer { store.clear() }
+        for task in tasks { try add(store, "PATCH", "/tasks/" + task.id, EditBody(title: "Mine", expectedRevision: task.revision)) }
+        try await store.sync { item in
+            throw APIError.conflict("Revision changed", current: try task { $0.id = item.taskID; $0.title = "Theirs"; $0.revision = 9 })
+        }
+        #expect(store.pending.map { $0.conflict?.fields } == Array(repeating: ["title"], count: 8))
+    }
+
     @Test func pinsAndSnoozesMadeElsewhereRefreshThePage() throws {
         let one = try task()
         let store = try store([one])

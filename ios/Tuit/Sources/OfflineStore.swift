@@ -391,13 +391,12 @@ final class OfflineStore {
         guard active, !syncing else { return }
         syncing = true
         defer { syncing = false }
-        var merges = 0
+        var merges: [String: Int] = [:]
         while active, let item = nextToSend() {
             do {
                 let data = try await send(item)
                 guard active else { return }
                 try acknowledge(item, data)
-                merges = 0
                 settled += 1
                 offline = false
             } catch APIError.transport {
@@ -409,9 +408,9 @@ final class OfflineStore {
                 return
             } catch APIError.conflict(let message, let current) {
                 guard active else { return }
-                merges += 1
+                merges[item.id, default: 0] += 1
                 // Someone may be editing at this very moment; don't chase them forever.
-                try mergeConflict(item, current: merges > 5 ? nil : current, message: message)
+                try mergeConflict(item, current: merges[item.id, default: 0] > 5 ? nil : current, message: message)
                 settled += 1
             } catch {
                 guard active else { return }
