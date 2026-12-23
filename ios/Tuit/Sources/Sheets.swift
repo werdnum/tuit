@@ -46,6 +46,10 @@ private struct SheetForm<Content: View>: View {
         } catch APIError.queued {
             await done()
             dismiss()
+        } catch APIError.needsChoice {
+            // Saved, and the task's screen now asks which version to keep.
+            await done()
+            dismiss()
         } catch {
             self.error = session.handle(error)
             // A conflict means the task moved on; show the new state behind the sheet.

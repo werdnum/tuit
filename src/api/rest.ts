@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import { nowLimit, parseBrowseAreaFilter, parseBrowseState } from "../domain/board.ts";
 import { ForbiddenError, NotFoundError, ValidationError } from "../domain/errors.ts";
-import { ZONE } from "../domain/time.ts";
+import { momentStart, toMoment, ZONE } from "../domain/time.ts";
 import {
   ActorInput,
   ClaimIdInput,
@@ -47,8 +47,36 @@ async function body(c: { req: { json: () => Promise<unknown> } }): Promise<unkno
   }
 }
 
+const MOMENT_FIELDS = ["target", "deadline", "available_from", "expires", "at", "until"];
+
+/** When a change that waited on an offline device was made (`Tuit-As-Of`), if it says. */
+function asOf(c: Context, now: Date): Date | null {
+  const header = c.req.header("tuit-as-of");
+  if (!header) return null;
+  const at = new Date(header);
+  if (Number.isNaN(at.getTime())) throw new ValidationError(`Bad Tuit-As-Of "${header}"`);
+  return at < now ? at : now;
+}
+
+/** Reads "tomorrow" as the day after the change was made, not the day after it arrived. */
+function resolveMoments(input: unknown, at: Date | null): unknown {
+  if (!at || typeof input !== "object" || input === null) return input;
+  const out: Record<string, unknown> = { ...input };
+  for (const key of MOMENT_FIELDS) {
+    const v = out[key];
+    if (typeof v === "string" && v) out[key] = toMoment(v, at);
+  }
+  const waiting = out.waiting as { follow_up?: unknown } | undefined;
+  if (typeof waiting?.follow_up === "string" && waiting.follow_up) {
+    out.waiting = { ...waiting, follow_up: toMoment(waiting.follow_up, at) };
+  }
+  return out;
+}
+
 export function restApi(app: App): Hono<AuthEnv> {
-  const { tasks, board, auth } = app;
+  const { tasks, board, auth, clock } = app;
+  const taskBody = async (c: Context<AuthEnv>) =>
+    resolveMoments(await body(c), asOf(c, clock.now()));
   const api = new Hono<AuthEnv>();
   api.use("*", auth.middleware(true));
 
@@ -113,7 +141,7 @@ export function restApi(app: App): Hono<AuthEnv> {
   });
 
   api.post("/tasks", async (c) => {
-    const t = await tasks.create(c.get("principal"), await body(c));
+    const t = await tasks.create(c.get("principal"), await taskBody(c));
     return c.json(await board.view(c.get("principal"), t.id), 201);
   });
 
@@ -164,7 +192,7 @@ export function restApi(app: App): Hono<AuthEnv> {
       ) => Promise<{ id: string; warning?: string }>,
     ) =>
     async (c: Context<AuthEnv>) => {
-      const t = await fn(c.req.param("id") as string, await body(c), c);
+      const t = await fn(c.req.param("id") as string, await taskBody(c), c);
       const v = await board.view(c.get("principal"), t.id);
       return c.json(t.warning ? { ...v, warning: t.warning } : v);
     };
@@ -246,7 +274,11 @@ export function restApi(app: App): Hono<AuthEnv> {
     "/tasks/:id/snooze",
     mutation(async (id, input, c) => {
       const { until } = z.object({ until: MomentInput.nullable() }).strict().parse(input);
-      await tasks.snooze(c.get("principal"), id, until);
+      const made = asOf(c, clock.now());
+      const wake = made && until ? toMoment(until, made) : null;
+      // It ran out while the change waited to sync, so there is nothing left to snooze.
+      const over = made && wake && momentStart(wake) > made && momentStart(wake) <= clock.now();
+      await tasks.snooze(c.get("principal"), id, over ? null : until);
       return { id };
     }),
   );

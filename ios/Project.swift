@@ -104,6 +104,7 @@ let project = Project(
                 "Tuit/Sources/Keychain.swift",
                 "Tuit/Sources/Credentials.swift",
                 "Tuit/Sources/API.swift",
+                "Tuit/Sources/OfflineChanges.swift",
                 "Tuit/Sources/OfflineStore.swift",
             ],
             resources: ["TuitWidgets/Resources/**"],

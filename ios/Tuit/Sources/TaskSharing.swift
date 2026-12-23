@@ -20,7 +20,8 @@ struct TaskShareButton: View {
     let task: TaskItem
 
     var body: some View {
-        if let url = TaskSharing.url(server: session.serverURL, taskID: task.id) {
+        // A capture that hasn't synced has no address yet.
+        if !PendingChange.isLocal(task.id), let url = TaskSharing.url(server: session.serverURL, taskID: task.id) {
             ShareLink(item: url, preview: SharePreview(task.title)) {
                 Label("Share task", systemImage: "square.and.arrow.up")
             }

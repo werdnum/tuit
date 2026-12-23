@@ -244,12 +244,10 @@ struct NowScreen: View {
                 let _: TaskView = try await api.post("/tasks/\(item.task.id)/snooze", SnoozeBody(until: "tomorrow"))
             } } } label: { Label("Tomorrow", systemImage: "moon.zzz") }
             .tint(.indigo)
-            .disabled(session.offlineStore?.offline == true)
             Button { Task { await act(item) { api in
                 let _: TaskView = try await api.post("/tasks/\(item.task.id)/pin", PinBody(pinned: !item.pinned))
             } } } label: { Label(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") }
             .tint(.orange)
-            .disabled(session.offlineStore?.offline == true)
         }
     }
 

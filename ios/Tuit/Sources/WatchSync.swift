@@ -58,12 +58,18 @@ final class WatchSync: NSObject {
 
     /// Refreshes unfiltered Now from the server and pushes it to iOS widgets and Apple Watch.
     @discardableResult
-    func refreshAndPublish() async -> WidgetNowSnapshot? {
+    func refreshAndPublish(sync: Bool = true) async -> WidgetNowSnapshot? {
         guard let api = activeAPI() else {
             let signedOut = WidgetNowSnapshot.signedOut()
             return signedOut
         }
         do {
+            // Changes made offline go out on a background wake too, not only when the app is open.
+            if sync {
+                let settled = api.offlineStore?.settled
+                try await api.sync()
+                if api.offlineStore?.settled != settled { onRemoteMutation() }
+            }
             let now: NowView = try await api.get("/now")
             let snapshot = WidgetNowSnapshot.from(
                 now: now,
@@ -88,7 +94,8 @@ final class WatchSync: NSObject {
               let server = TuitGroup.savedServerURL ?? (Bundle.main.object(forInfoDictionaryKey: "TuitServer") as? String),
               let base = URL(string: server)
         else { return nil }
-        return API(base: base, credentials: credentials, offlineStore: nil)
+        let store = OfflineStore.open(server: server, identity: credentials.offlineIdentity)
+        return API(base: base, credentials: credentials, offlineStore: store)
     }
 
     private func pushToWatch(_ snapshot: WidgetNowSnapshot) {
@@ -227,8 +234,9 @@ extension WatchSync: WCSessionDelegate {
                     }
                 } catch APIError.queued {
                     self.onRemoteMutation()
-                    if let existing = WidgetSnapshotStore.shared.load(area: nil),
-                       let encoded = WatchWire.encode(existing) {
+                    // Now as saved here, with this completion ticked.
+                    if let snapshot = await self.refreshAndPublish(sync: false),
+                       let encoded = WatchWire.encode(snapshot) {
                         reply(encoded)
                     } else {
                         reply([WatchWire.errorKey: "Saved on iPhone. Will sync when online."])

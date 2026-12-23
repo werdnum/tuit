@@ -1,0 +1,302 @@
+import Foundation
+import Testing
+@testable import Tuit
+
+/// What a saved change looks like before it syncs, and what happens when the task moved on.
+@Suite(.serialized) @MainActor
+struct OfflineMergeTests {
+    private let id = "mygvj5ep"
+
+    private func task(_ change: (inout TaskItem) -> Void = { _ in }) throws -> TaskItem {
+        var task = try API.decoder.decode(TaskView.self, from: Data(taskJSON.utf8)).task
+        task.state = "open"
+        task.waiting = nil
+        change(&task)
+        return task
+    }
+
+    private func reply(_ task: TaskItem) throws -> Data {
+        try API.encoder.encode(TaskView(task: task, status: .unknown))
+    }
+
+    private func now(_ tasks: [TaskItem], plan: Bool = true) -> NowView {
+        let items = tasks.map { QueueItem(task: $0, why: "", label: "", urgent: false, stale: false, snoozedUntil: nil, pinned: false) }
+        return NowView(
+            date: "2026-09-30", areas: [], plan: plan ? items.map { .init(item: $0, done: false) } : [],
+            newItems: [], also: plan ? [] : items, moreCount: 0, urgent: [], waitingCount: 0, restingCount: 0
+        )
+    }
+
+    /// A store that has saved `tasks` the way the app does: Now, the full list and each detail.
+    private func store(_ tasks: [TaskItem]) throws -> OfflineStore {
+        let store = OfflineStore(server: "one", file: FileManager.default.temporaryDirectory.appending(path: "\(UUID())/offline.json"))
+        try store.save(Data(#"{"user":{"id":"alex","name":"Alex"},"can_write":true,"household":[]}"#.utf8), path: "/me")
+        try store.save(API.encoder.encode(TaskList(tasks: tasks)), path: "/tasks")
+        try store.save(API.encoder.encode(now(tasks)), path: "/now")
+        for task in tasks { try store.save(reply(task), path: "/tasks/" + task.id) }
+        return store
+    }
+
+    private func add<B: Encodable>(_ store: OfflineStore, _ method: String, _ path: String, _ body: B) throws {
+        _ = try store.enqueue(method: method, path: path, body: API.encoder.encode(body))
+    }
+
+    private func read<T: Decodable>(_ store: OfflineStore, _ path: String, _ query: [String: String] = [:]) throws -> T {
+        try API.decoder.decode(T.self, from: #require(store.cached(path, query: query)))
+    }
+
+    @Test func doneTwiceFromStaleScreensStillSyncsEverythingAfterIt() async throws {
+        let open = try task()
+        let store = try store([open])
+        defer { store.clear() }
+        // The first tap landed; the second came from a screen that still showed it open.
+        try add(store, "POST", "/tasks/\(id)/complete", CompleteBody(expectedRevision: open.revision))
+        try add(store, "POST", "/tasks", CaptureBody(title: "After it"))
+        let done = try task { $0.state = "done"; $0.revision += 3 }
+        var sent: [String] = []
+        try await store.sync { item in
+            sent.append(item.path)
+            if item.operation == .complete { throw APIError.conflict("Revision changed", current: done) }
+            return try reply(task { $0.id = "captured" })
+        }
+        #expect(sent == ["/tasks/\(id)/complete", "/tasks"])
+        #expect(store.pending.isEmpty)
+        let saved: TaskView = try read(store, "/tasks/" + id)
+        #expect(saved.task.state == "done")
+    }
+
+    @Test func doneShowsEverywhereBeforeItSyncsAndStaysAfter() async throws {
+        let open = try task()
+        let store = try store([open])
+        defer { store.clear() }
+        try add(store, "POST", "/tasks/\(id)/complete", CompleteBody(expectedRevision: open.revision))
+        func check() throws {
+            let detail: TaskView = try read(store, "/tasks/" + id)
+            #expect(detail.task.state == "done")
+            let now: NowView = try read(store, "/now")
+            #expect(now.plan.map(\.done) == [true])
+            let active: BrowseView = try read(store, "/browse")
+            #expect(active.items.isEmpty)
+            #expect(active.total == 0)
+            let closed: BrowseView = try read(store, "/browse", ["state": "closed"])
+            #expect(closed.items.map(\.id) == [id])
+        }
+        try check()
+        // The revision stays the server's until it answers.
+        let detail: TaskView = try read(store, "/tasks/" + id)
+        #expect(detail.task.revision == open.revision)
+        #expect(detail.activity?.last?.kind == "completion")
+        try await store.sync { _ in try reply(task { $0.state = "done"; $0.revision += 1 }) }
+        #expect(store.pending.isEmpty)
+        try check()
+    }
+
+    @Test func editsToDifferentFieldsMerge() async throws {
+        let open = try task()
+        let store = try store([open])
+        defer { store.clear() }
+        let edit = EditBody(title: "Mine", expectedRevision: open.revision)
+        try add(store, "PATCH", "/tasks/" + id, edit)
+        let theirs = try task { $0.brief = "Theirs"; $0.revision = 9 }
+        var revisions: [Int?] = []
+        try await store.sync { item in
+            revisions.append(item.expectedRevision)
+            #expect(item.json["idempotency_key"] as? String == edit.idempotencyKey)
+            if item.expectedRevision != 9 { throw APIError.conflict("Revision changed", current: theirs) }
+            return try reply(task { $0.title = "Mine"; $0.brief = "Theirs"; $0.revision = 10 })
+        }
+        #expect(revisions == [open.revision, 9])
+        #expect(store.pending.isEmpty)
+    }
+
+    private func clash() async throws -> OfflineStore {
+        let open = try task()
+        let store = try store([open])
+        try add(store, "PATCH", "/tasks/" + id, EditBody(title: "Mine", brief: "Only mine", expectedRevision: open.revision))
+        try await store.sync { _ in throw APIError.conflict("Revision changed", current: try task { $0.title = "Theirs"; $0.revision = 9 }) }
+        #expect(store.pending.first?.conflict?.fields == ["title"])
+        #expect(store.pending.first?.problem?.contains("title") == true)
+        // While it waits for a choice, the task shows as it really is.
+        let shown: TaskView = try read(store, "/tasks/" + id)
+        #expect(shown.task.title == "Theirs")
+        try await store.sync { _ in Issue.record("Sent without a choice"); return Data() }
+        return store
+    }
+
+    @Test func useMineSendsTheWholeChangeAgainstTheirRevision() async throws {
+        let store = try await clash()
+        defer { store.clear() }
+        try store.retry(#require(store.pending.first?.id))
+        try await store.sync { item in
+            #expect(item.expectedRevision == 9)
+            #expect(item.json["title"] as? String == "Mine")
+            return try reply(task { $0.title = "Mine"; $0.revision = 10 })
+        }
+        #expect(store.pending.isEmpty)
+    }
+
+    @Test func keepTheirsStillSendsWhatDidNotClash() async throws {
+        let store = try await clash()
+        defer { store.clear() }
+        try store.keepTheirs(#require(store.pending.first?.id))
+        try await store.sync { item in
+            #expect(item.expectedRevision == 9)
+            #expect(item.json["title"] == nil)
+            #expect(item.json["brief"] as? String == "Only mine")
+            return try reply(task { $0.title = "Theirs"; $0.brief = "Only mine"; $0.revision = 10 })
+        }
+        #expect(store.pending.isEmpty)
+    }
+
+    @Test func ownEarlierEditIsNotAConflictWithTheNextOne() async throws {
+        let open = try task()
+        let store = try store([open])
+        defer { store.clear() }
+        try add(store, "PATCH", "/tasks/" + id, EditBody(title: "One", expectedRevision: open.revision))
+        try add(store, "PATCH", "/tasks/" + id, EditBody(title: "Two", expectedRevision: open.revision))
+        // Someone else added a brief in the meantime, so both have to be merged.
+        var server = try task { $0.brief = "Theirs"; $0.revision = 7 }
+        try await store.sync { item in
+            guard item.expectedRevision == server.revision else { throw APIError.conflict("Revision changed", current: server) }
+            server.title = try #require(item.json["title"] as? String)
+            server.revision += 1
+            return try reply(server)
+        }
+        #expect(store.pending.isEmpty)
+        #expect(server.title == "Two")
+        #expect(server.brief == "Theirs")
+    }
+
+    @Test func mergeRules() throws {
+        let base = try task { $0.attachments = [Attachment(id: "a1", url: "https://x", title: "x", mimeType: "", addedAt: "")] }
+        func merge<B: Encodable>(_ method: String, _ action: String, _ body: B, _ change: (inout TaskItem) -> Void) throws -> PendingChange.Merge {
+            var current = base
+            current.revision += 1
+            change(&current)
+            let item = PendingChange(method: method, path: "/tasks/\(id)" + action, body: try API.encoder.encode(body), base: base)
+            return item.merge(onto: current)
+        }
+        // A note never clashes; what goes with it can.
+        #expect(try merge("POST", "/checkpoint", CheckpointBody(note: "n")) { $0.title = "x"; $0.state = "done" } == .rebase)
+        #expect(try merge("POST", "/checkpoint", CheckpointBody(note: "n", nextAction: "mine")) { $0.nextAction = "theirs" } == .conflict(["next_action"]))
+        #expect(try merge("PATCH", "", EditBody(title: "same")) { $0.title = "same" } == .rebase)
+        #expect(try merge("PATCH", "", EditBody(deadline: "2026-12-01")) { $0.deadline = .date("2026-12-01") } == .rebase)
+        #expect(try merge("PATCH", "", EditBody(deadline: "in 3 weeks")) { $0.deadline = .date("2026-12-01") } == .conflict(["deadline"]))
+        #expect(try merge("POST", "/complete", CompleteBody()) { $0.title = "x"; $0.nextActor = .user("sam") } == .rebase)
+        #expect(try merge("POST", "/complete", CompleteBody(note: "n")) { $0.state = "done" } == .noteOnly)
+        #expect(try merge("POST", "/complete", CompleteBody()) { $0.state = "shelved" } == .conflict(["state"]))
+        #expect(try merge("POST", "/close", CloseBody(state: "shelved")) { $0.state = "done" } == .conflict(["state"]))
+        #expect(try merge("POST", "/close", CloseBody(state: "shelved")) { $0.state = "shelved" } == .satisfied)
+        #expect(try merge("POST", "/handoff", HandoffBody(to: "sam")) { $0.brief = "x" } == .rebase)
+        #expect(try merge("POST", "/handoff", HandoffBody(to: "sam")) { $0.nextActor = .agent("claude") } == .conflict(["next_actor"]))
+        #expect(try merge("DELETE", "/attachments/a1", RevisionBody()) { $0.attachments = [] } == .satisfied)
+        #expect(try merge("DELETE", "/attachments/a1", RevisionBody()) { $0.title = "x" } == .rebase)
+        // Without a common ancestor nothing says who changed what.
+        let unknown = PendingChange(method: "PATCH", path: "/tasks/" + id, body: try API.encoder.encode(EditBody(title: "x")))
+        #expect(unknown.merge(onto: base) == .conflict(["title"]))
+    }
+
+    @Test func aCaptureCanBeUsedBeforeItSyncs() async throws {
+        let store = try store([])
+        defer { store.clear() }
+        try add(store, "POST", "/tasks", CaptureBody(title: "Buy sunscreen #home"))
+        let now: NowView = try read(store, "/now")
+        let captured = try #require(now.newItems.first?.task)
+        #expect(captured.title == "Buy sunscreen")
+        #expect(captured.area == "home")
+        let listed: BrowseView = try read(store, "/browse", ["area": "home"])
+        #expect(listed.items.map(\.id) == [captured.id])
+
+        // Change it, give it a part, and finish it, all under its stand-in id.
+        try add(store, "PATCH", "/tasks/" + captured.id, EditBody(title: "Buy SPF 50", expectedRevision: captured.revision))
+        try add(store, "POST", "/tasks", CaptureBody(title: "Find the hat", parentId: captured.id))
+        let detail: TaskView = try read(store, "/tasks/" + captured.id)
+        #expect(detail.task.title == "Buy SPF 50")
+        #expect(detail.parts?.map(\.title) == ["Find the hat"])
+
+        var sent: [PendingChange] = []
+        try await store.sync { item in
+            sent.append(item)
+            return try reply(task { $0.id = item.operation == .create ? "real\(sent.count)" : "real1"; $0.revision = sent.count == 2 ? 2 : 1 })
+        }
+        #expect(sent.map(\.path) == ["/tasks", "/tasks/real1", "/tasks"])
+        #expect(sent[1].expectedRevision == 1)
+        #expect(sent[2].json["parent_id"] as? String == "real1")
+        // A screen still holding the stand-in id keeps working.
+        try add(store, "POST", "/tasks/\(captured.id)/complete", CompleteBody(expectedRevision: captured.revision))
+        #expect(store.pending.first?.path == "/tasks/real1/complete")
+        #expect(store.pending.first?.expectedRevision == 1)
+    }
+
+    @Test func discardingACaptureDiscardsWhatDependsOnIt() throws {
+        let store = try store([])
+        defer { store.clear() }
+        try add(store, "POST", "/tasks", CaptureBody(title: "Trip"))
+        let trip = try #require(store.pending.first)
+        try add(store, "POST", "/tasks", CaptureBody(title: "Part", parentId: trip.taskID))
+        try add(store, "PATCH", "/tasks/" + trip.taskID, EditBody(title: "Big trip", expectedRevision: 0))
+        try add(store, "POST", "/tasks", CaptureBody(title: "Unrelated"))
+        try store.remove(trip.id)
+        #expect(store.pending.map(\.label) == ["Unrelated"])
+    }
+
+    @Test func snoozePinAndPassingOnTakeEffectOnNow() throws {
+        let one = try task { $0.id = "one" }
+        let two = try task { $0.id = "two" }
+        let three = try task { $0.id = "three" }
+        let store = try store([one, two, three])
+        defer { store.clear() }
+        try add(store, "POST", "/tasks/one/snooze", SnoozeBody(until: "tomorrow"))
+        try add(store, "POST", "/tasks/two/pin", PinBody(pinned: true))
+        try add(store, "POST", "/tasks/three/handoff", HandoffBody(to: "agent:claude", expectedRevision: three.revision))
+        let now: NowView = try read(store, "/now")
+        #expect(now.plan.map(\.id) == ["two"])
+        #expect(now.plan.first?.item.pinned == true)
+        let snoozed: TaskView = try read(store, "/tasks/one")
+        #expect(snoozed.status.snoozedUntil != nil)
+        try add(store, "POST", "/tasks/one/snooze", SnoozeBody(until: nil))
+        let again: NowView = try read(store, "/now")
+        #expect(again.plan.map(\.id) == ["one", "two"])
+    }
+
+    @Test func outboxFromAnOlderBuildStillLoads() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let body = Data(#"{"title":"Old capture","idempotency_key":"k"}"#.utf8).base64EncodedString()
+        try Data(#"{"server":"one","snapshots":{},"pending":[{"id":"p","method":"POST","path":"/tasks","body":"\#(body)","savedAt":0}]}"#.utf8).write(to: file)
+        let store = OfflineStore(server: "one", file: file)
+        defer { store.clear() }
+        #expect(store.storageError == nil)
+        #expect(store.pending.map(\.label) == ["Old capture"])
+        #expect(store.cursor == nil)
+    }
+
+    @Test func aForgottenTaskLeavesTheRestSaved() throws {
+        let store = try store([task(), task { $0.id = "other" }])
+        defer { store.clear() }
+        try store.setCursor("12")
+        try store.forget(taskID: id)
+        #expect(store.cached("/tasks/" + id) == nil)
+        let list: TaskList = try read(store, "/tasks")
+        #expect(list.tasks.map(\.id) == ["other"])
+        let now: NowView = try read(store, "/now")
+        #expect(now.plan.map(\.id) == ["other"])
+        #expect(store.cursor == "12")
+        #expect(try !store.needsDetail(task { $0.id = "other" }))
+        #expect(try store.needsDetail(task { $0.id = "other"; $0.revision += 1 }))
+        try store.invalidateSnapshots()
+        #expect(store.cursor == nil)
+    }
+
+    @Test func weekdaysReadTheWayTheServerReadsThem() throws {
+        let saved = Household.zone
+        defer { Household.zone = saved }
+        Household.zone = try #require(TimeZone(identifier: "Australia/Sydney"))
+        let monday = try #require(ISO8601DateFormatter().date(from: "2026-10-04T22:00:00Z"))
+        #expect(PendingChange.moment("tomorrow", from: monday) == .date("2026-10-06"))
+        #expect(PendingChange.moment("sat", from: monday) == .date("2026-10-10"))
+        #expect(PendingChange.moment("mon", from: monday) == .date("2026-10-05"))
+        #expect(PendingChange.moment("next mon", from: monday) == .date("2026-10-12"))
+        #expect(PendingChange.moment("next sat", from: monday) == .date("2026-10-10"))
+        #expect(PendingChange.moment("in 3 weeks", from: monday) == nil)
+    }
+}

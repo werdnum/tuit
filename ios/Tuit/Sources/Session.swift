@@ -24,10 +24,11 @@ final class Session {
     var error: String?
     /// Bumped whenever the change feed moves, so visible screens reload.
     private(set) var changeTick = 0
+    /// Whether the saved copy has been checked against the server since launch.
+    private var caughtUp = false
 
     private var authSession: ASWebAuthenticationSession?
     private let presenter = Presenter()
-    private var cursor: String?
     private(set) var offlineStore: OfflineStore?
 
     init() {
@@ -198,9 +199,9 @@ final class Session {
         TuitGroup.savedServerURL = serverURL
         offlineStore?.clear()
         offlineStore = OfflineStore.open(server: serverURL, identity: credentials.offlineIdentity)
+        caughtUp = false
         me = nil
         self.credentials = credentials
-        cursor = nil
     }
 
     func refreshMe() async {
@@ -229,7 +230,6 @@ final class Session {
         Credentials.clear()
         credentials = nil
         me = nil
-        cursor = nil
         TuitGroup.savedServerURL = nil
         WatchSync.shared.publishSignedOut()
     }
@@ -272,44 +272,65 @@ final class Session {
 
     func syncPending() async {
         guard let api else { return }
-        let count = offlineStore?.pending.count ?? 0
+        let settled = offlineStore?.settled
         do {
             try await api.sync()
-            if offlineStore?.pending.count != count { changeTick += 1 }
+            if offlineStore?.settled != settled { changeTick += 1 }
         } catch { handle(error) }
     }
 
     func checkForChanges() async {
-        guard let api else { return }
-        let wasOffline = offlineStore?.offline == true
+        guard let api, let store = offlineStore else { return }
+        let wasOffline = store.offline
+        let first = !caughtUp
         do {
-            let page: ChangePage = try await api.get("/changes", query: ["after": cursor ?? "latest", "limit": "500"])
-            let moved = cursor == nil || !page.events.isEmpty || wasOffline
-            cursor = page.cursor
-            if moved {
-                changeTick += 1
-                await prepareOffline()
+            // The feed's place is saved with the snapshots, so after a flight or a relaunch only
+            // the tasks that moved are downloaded again.
+            var changed: Set<String> = []
+            var cursor = store.cursor
+            while true {
+                let page: ChangePage = try await api.get("/changes", query: ["after": cursor ?? "latest", "limit": "500"])
+                changed.formUnion(page.events.compactMap(\.task?.id))
+                let more = cursor != nil && page.events.count >= 500
+                cursor = page.cursor
+                if !more { break }
             }
+            guard first || wasOffline || store.cursor != cursor else { return }
+            changeTick += 1
+            // Only move on once everything it points past is saved; otherwise the next poll redoes it.
+            if try await refreshSaved(changed: changed) {
+                try store.setCursor(cursor)
+                caughtUp = true
+            }
+        } catch is CancellationError {
+            return
         } catch {
             handle(error)
         }
     }
 
-    /// Refresh all visible tasks and their detail/history so browsing and search work on a trip.
-    private func prepareOffline() async {
-        guard let api else { return }
-        do {
-            if let now: NowView = try? await api.get("/now") {
-                publishNow(now)
-            }
-            let list: TaskList = try await api.get("/tasks")
-            guard offlineStore?.offline == false else { return }
-            for task in list.tasks {
-                try Task.checkCancellation()
+    /// Saves Now, the full task list, and the detail and history of tasks that moved, so browsing
+    /// and search work on a trip. False when the connection dropped part-way.
+    private func refreshSaved(changed: Set<String>) async throws -> Bool {
+        guard let api, let store = offlineStore else { return false }
+        if let now: NowView = try? await api.get("/now") {
+            publishNow(now)
+        }
+        let list: TaskList = try await api.get("/tasks")
+        guard !store.offline else { return false }
+        // A parent's page shows its parts, which move without it.
+        let parents = Set(list.tasks.filter { changed.contains($0.id) }.compactMap(\.parentId))
+        for task in list.tasks where !PendingChange.isLocal(task.id) {
+            guard changed.contains(task.id) || parents.contains(task.id) || store.needsDetail(task) else { continue }
+            try Task.checkCancellation()
+            do {
                 let _: TaskView = try await api.get("/tasks/\(task.id)")
-                if offlineStore?.offline == true { return }
+            } catch APIError.notFound {
+                continue // Gone since the list was read.
             }
-        } catch { handle(error) }
+            if store.offline { return false }
+        }
+        return true
     }
 
     // MARK: Helpers

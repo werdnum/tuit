@@ -522,7 +522,12 @@ struct ChangePage: Codable {
     var events: [Event]
 
     struct Event: Codable {
+        struct Task: Codable {
+            var id: String
+        }
+
         var seq: Int
+        var task: Task?
     }
 }
 
