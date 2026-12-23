@@ -368,6 +368,31 @@ struct OfflineMergeTests {
         }
     }
 
+    @Test func pinningATickedTaskLeavesItTicked() async throws {
+        let done = try task { $0.state = "done" }
+        let store = try store([done])
+        defer { store.clear() }
+        var saved = now([done])
+        saved.plan[0].done = true
+        try store.save(API.encoder.encode(saved), path: "/now")
+        try add(store, "POST", "/tasks/\(id)/pin", PinBody(pinned: true))
+        var shown: NowView = try read(store, "/now")
+        #expect(shown.plan.first?.done == true)
+        #expect(shown.plan.first?.item.pinned == true)
+        // Still ticked once the pin has synced.
+        try await store.sync { _ in
+            var view = TaskView(task: done, status: .unknown)
+            view.status.pinned = true
+            return try API.encoder.encode(view)
+        }
+        #expect(store.pending.isEmpty)
+        shown = try read(store, "/now")
+        #expect(shown.plan.first?.done == true)
+        try add(store, "POST", "/tasks/\(id)/reopen", RevisionBody(expectedRevision: done.revision))
+        shown = try read(store, "/now")
+        #expect(shown.plan.first?.done == false)
+    }
+
     @Test func pinsAndSnoozesMadeElsewhereRefreshThePage() throws {
         let one = try task()
         let store = try store([one])

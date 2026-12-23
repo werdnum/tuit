@@ -568,7 +568,7 @@ final class OfflineStore {
                 !key.hasPrefix("/browse?") && (!key.hasPrefix("/tasks?") || key == listKey)
             }
         }
-        let place = task.isClosed && changes.isEmpty ? .gone : Pending.nowPlace(task, after: changes, me: me) ?? .stays
+        let place = task.isClosed && changes.isEmpty ? .gone : Pending.nowPlace(task, after: changes, me: me)
         for (key, saved) in next.snapshots where key.hasPrefix("/now?") {
             guard var now = try? API.decoder.decode(NowView.self, from: saved.data) else { continue }
             now.update(task, pinned: status?.pinned, place: place)
@@ -726,7 +726,7 @@ extension OfflineStore {
             status.pinned = item.pinned
             for change in changes { change.apply(to: &status) }
             let task = laidOver(item.task)
-            now.update(task, pinned: status.pinned, place: Pending.nowPlace(task, after: changes, me: me) ?? .stays)
+            now.update(task, pinned: status.pinned, place: Pending.nowPlace(task, after: changes, me: me))
         }
         func inView(_ task: TaskItem) -> Bool {
             now.area.map { $0 == (task.area ?? "none") } ?? !(now.hiddenByDefault ?? []).contains(task.area ?? "none")
@@ -813,8 +813,9 @@ extension TaskStatus {
 extension NowView {
     var items: [QueueItem] { plan.map(\.item) + urgent + newItems + also }
 
-    /// Shows a changed task where it belongs: in place, ticked, or no longer here.
-    mutating func update(_ task: TaskItem, pinned: Bool?, place: PendingChange.NowPlace) {
+    /// Shows a changed task where it belongs: in place, ticked, or no longer here. Nil leaves it
+    /// as it was, tick included.
+    mutating func update(_ task: TaskItem, pinned: Bool?, place: PendingChange.NowPlace?) {
         func put(_ item: inout QueueItem) {
             var new = task
             // List views name the parent; a single task doesn't.
@@ -825,11 +826,11 @@ extension NowView {
         }
         for i in plan.indices where plan[i].id == task.id {
             put(&plan[i].item)
-            plan[i].done = place == .ticked
+            if let place { plan[i].done = place == .ticked }
         }
         for list in [\NowView.urgent, \NowView.newItems, \NowView.also] {
             for i in self[keyPath: list].indices where self[keyPath: list][i].id == task.id { put(&self[keyPath: list][i]) }
-            if place != .stays { self[keyPath: list].removeAll { $0.id == task.id } }
+            if let place, place != .stays { self[keyPath: list].removeAll { $0.id == task.id } }
         }
         if place == .gone { plan.removeAll { $0.id == task.id } }
     }
