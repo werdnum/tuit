@@ -399,7 +399,9 @@ extension PendingChange {
         switch operation {
         case .edit: return json.keys.filter { !["expected_revision", "idempotency_key"].contains($0) }.sorted()
         case .checkpoint:
-            return ["next_action", "brief", "next_actor", "state"].filter { json[$0] != nil }
+            // Passing a task on or setting it to wait also clears its question.
+            let clears = json["next_actor"] != nil || json["state"] as? String == "waiting"
+            return ["next_action", "brief", "next_actor", "state"].filter { json[$0] != nil } + (clears ? ["question"] : [])
         case .handoff: return ["next_actor", "state", "question"] + (json["next_action"] == nil ? [] : ["next_action"])
         case .ask, .answer: return ["next_actor", "state", "question", "next_action"]
         case .complete, .close, .reopen, .skip: return ["state", "question", "routine"]
@@ -532,10 +534,20 @@ extension PendingChange {
         switch operation {
         case .edit, .checkpoint:
             var next = json
-            for field in fields { next[field] = nil }
-            if fields.contains("state") { next["waiting"] = nil }
+            // Keeping their question means not doing what would clear it.
+            for field in fields + (fields.contains("question") ? ["next_actor", "state"] : []) { next[field] = nil }
+            if next["state"] == nil { next["waiting"] = nil }
             json = next
             if operation == .edit, touched.isEmpty { return false }
+        case .handoff where json["next_action"] != nil && !fields.contains("next_action"):
+            // Not handed on, but the next action was a change of its own.
+            let action = json["next_action"]
+            if !keepOnlyNote() {
+                method = "PATCH"
+                path = "/tasks/\(taskID)"
+                json = ["idempotency_key": json["idempotency_key"] ?? UUID().uuidString]
+            }
+            json["next_action"] = action
         default:
             guard keepOnlyNote() else { return false }
         }

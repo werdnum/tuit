@@ -331,6 +331,43 @@ struct OfflineMergeTests {
         #expect(sent.expectedRevision == 9)
     }
 
+    @Test func waitingNeverSilentlyClearsANewQuestion() throws {
+        let base = try task()
+        let asked = try task {
+            $0.revision = 9
+            $0.question = Question(prompt: "Which plumber?", options: [], returnTo: .user("alex"), askedAt: "2026-09-30T00:00:00Z", askedBy: Author(user: "sam", agent: nil))
+        }
+        func change<B: Encodable>(_ body: B) throws -> PendingChange {
+            PendingChange(method: "POST", path: "/tasks/\(id)/checkpoint", body: try API.encoder.encode(body), base: base)
+        }
+        #expect(try change(CheckpointBody(note: "n")).merge(onto: asked) == .rebase)
+        var waiting = try change(CheckpointBody(note: "n", state: "waiting", waiting: WaitingBody(kind: "reply", for: "Bob")))
+        #expect(waiting.merge(onto: asked) == .conflict(["question"]))
+        let kept = waiting.yield(["question"], to: asked)
+        #expect(kept)
+        #expect(waiting.json["state"] == nil)
+        #expect(waiting.json["waiting"] == nil)
+        #expect(waiting.json["note"] as? String == "n")
+    }
+
+    @Test func keepingTheirsOnAHandoffKeepsTheNextAction() throws {
+        let theirs = try task { $0.nextActor = .agent("claude"); $0.revision = 9 }
+        for note in [nil, "n"] as [String?] {
+            var change = PendingChange(
+                method: "POST", path: "/tasks/\(id)/handoff",
+                body: try API.encoder.encode(HandoffBody(to: "sam", note: note, nextAction: "Call Bob")), base: try task()
+            )
+            #expect(change.merge(onto: theirs) == .conflict(["next_actor"]))
+            let kept = change.yield(["next_actor"], to: theirs)
+            #expect(kept)
+            #expect(change.operation == (note == nil ? .edit : .checkpoint))
+            #expect(change.json["next_action"] as? String == "Call Bob")
+            #expect(change.json["to"] == nil)
+            #expect(change.json["note"] as? String == note)
+            #expect(change.expectedRevision == 9)
+        }
+    }
+
     @Test func pinsAndSnoozesMadeElsewhereRefreshThePage() throws {
         let one = try task()
         let store = try store([one])
