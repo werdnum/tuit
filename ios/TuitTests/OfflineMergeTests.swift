@@ -311,6 +311,26 @@ struct OfflineMergeTests {
         #expect(stale([parent, moved, blocked, other], ["part"]) == [id, "part", "blocked", "other"])
     }
 
+    @Test func anAnswerNeverLandsOnAnotherQuestion() async throws {
+        func question(_ prompt: String) -> Question {
+            Question(prompt: prompt, options: [], returnTo: .agent("claude"), askedAt: "2026-09-30T00:00:00Z", askedBy: Author(user: "alex", agent: "claude"))
+        }
+        let asked = try task { $0.question = question("Which plumber?") }
+        let store = try store([asked])
+        defer { store.clear() }
+        try add(store, "POST", "/tasks/\(id)/answer", AnswerQuestionBody(answer: "Bob", expectedRevision: asked.revision))
+        let replaced = try task { $0.question = question("Which electrician?"); $0.revision = 9 }
+        try await store.sync { _ in throw APIError.conflict("Revision changed", current: replaced) }
+        let refused = try #require(store.pending.first)
+        #expect(refused.conflict?.fields == ["question"])
+        try store.retry(refused.id)
+        let sent = try #require(store.pending.first)
+        #expect(sent.path == "/tasks/\(id)/checkpoint")
+        #expect(sent.json["note"] as? String == "Answered “Which plumber?”: Bob")
+        #expect(sent.json["answer"] == nil)
+        #expect(sent.expectedRevision == 9)
+    }
+
     @Test func pinsAndSnoozesMadeElsewhereRefreshThePage() throws {
         let one = try task()
         let store = try store([one])

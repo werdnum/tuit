@@ -299,11 +299,15 @@ final class OfflineStore {
     }
 
     /// Sends a refused change again. A conflict is first aimed at the task as it is now, so this
-    /// overwrites what the other side did to the fields that clash.
+    /// overwrites what the other side did to the fields that clash. An answer to a question that
+    /// has gone can't be, so it is added as a note.
     func retry(_ id: String) throws {
         var next = state
         if let i = next.pending.firstIndex(where: { $0.id == id }) {
-            if let conflict = next.pending[i].conflict { next.pending[i].rebase(onto: conflict.current) }
+            if let conflict = next.pending[i].conflict {
+                if next.pending[i].operation == .answer { next.pending[i].answerAsNote() }
+                next.pending[i].rebase(onto: conflict.current)
+            }
             next.pending[i].problem = nil
         }
         try commit(next)

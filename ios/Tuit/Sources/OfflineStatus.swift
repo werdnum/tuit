@@ -58,7 +58,7 @@ struct RefusedChangeView: View {
                     .font(.callout)
                 }
                 HStack {
-                    Button("Use mine") { settle { try $0.retry(change.id) } }
+                    Button(change.operation == .answer ? "Add mine as a note" : "Use mine") { settle { try $0.retry(change.id) } }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("conflict-use-mine")
                     Button("Keep theirs") { settle { try $0.keepTheirs(change.id) } }

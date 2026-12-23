@@ -74,7 +74,7 @@ or completion. Every edit carries the revision it was made against. If the task 
 
 - **Already that way** (finished twice, say): the change is dropped, keeping any note it had.
 - **Different things changed:** it is sent again against the current task, so both survive.
-- **The same thing changed:** the task shows both versions, with **Use mine** and **Keep theirs**.
+- **The same thing changed:** the task shows both versions, with **Use mine** and **Keep theirs**. An answer to a question that has since been replaced can only be added as a note.
   Parts of the change that didn't clash are sent either way.
 
 A change waiting for a choice holds back only later changes to the same task. A server that is

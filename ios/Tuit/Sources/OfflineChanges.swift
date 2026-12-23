@@ -516,6 +516,17 @@ extension PendingChange {
         return true
     }
 
+    /// Turns an answer whose question is gone or replaced into a note that says what it answered.
+    /// Sent as an answer, it would be recorded as the decision on some other question.
+    mutating func answerAsNote() {
+        var next = json
+        let answer = next["answer"] as? String ?? ""
+        let line = base?.question.map { "Answered “\($0.prompt)”: \(answer)" } ?? "Answered: \(answer)"
+        next["note"] = [line, next["note"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        json = next
+        _ = keepOnlyNote()
+    }
+
     /// Gives way on the fields that clash and keeps the rest; false when nothing is left to send.
     mutating func yield(_ fields: [String], to current: TaskItem) -> Bool {
         switch operation {
