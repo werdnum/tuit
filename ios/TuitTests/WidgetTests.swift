@@ -67,6 +67,34 @@ struct WidgetTests {
         )
     }
 
+    private func makeNow(
+        area: String? = nil,
+        areas: [String] = [],
+        plan: [NowView.PlanRow] = [],
+        newItems: [QueueItem] = [],
+        also: [QueueItem] = [],
+        moreCount: Int = 0,
+        urgent: [QueueItem] = [],
+        enoughUntil: String? = nil,
+        waitingCount: Int = 0,
+        restingCount: Int = 0
+    ) -> NowView {
+        NowView(
+            date: "2026-10-01",
+            area: area,
+            areas: areas,
+            plan: plan,
+            newItems: newItems,
+            also: also,
+            moreCount: moreCount,
+            urgent: urgent,
+            enoughUntil: enoughUntil,
+            waitingCount: waitingCount,
+            restingCount: restingCount,
+            away: nil
+        )
+    }
+
     @Test func snapshotPrioritizesUrgentPlanNewAndDeduplicates() {
         let urgent = makeItem(id: "u1", title: "Renew passport", why: "deadline tomorrow", urgent: true)
         let planOpen = makeItem(id: "p1", title: "Water plants", why: "last done 4d ago")
@@ -74,9 +102,7 @@ struct WidgetTests {
         let newOne = makeItem(id: "n1", title: "Reply to builder", why: "handed to you")
         let alsoOne = makeItem(id: "a1", title: "Organize garage", why: "")
 
-        let now = NowView(
-            date: "2026-10-01",
-            area: nil,
+        let now = makeNow(
             areas: ["home", "tuit"],
             plan: [
                 NowView.PlanRow(item: urgent, done: false),
@@ -87,10 +113,7 @@ struct WidgetTests {
             also: [alsoOne],
             moreCount: 2,
             urgent: [urgent],
-            enoughUntil: nil,
-            waitingCount: 1,
-            restingCount: 0,
-            away: nil
+            waitingCount: 1
         )
         let snap = WidgetNowSnapshot.from(now: now, serverURL: "https://tuit.example.com", timezone: "Australia/Sydney")
 
@@ -104,6 +127,33 @@ struct WidgetTests {
         #expect(snap.cornerLabel == "1 urgent")
     }
 
+    @Test func actionableRowsIncludesAlsoOnlyWhenPlanAndNewItemsAreEmpty() {
+        let planDone = makeItem(id: "pDone", title: "Finished plan item")
+        let newOne = makeItem(id: "n1", title: "New handoff")
+        let alsoOne = makeItem(id: "a1", title: "Fallback item")
+
+        let allDonePlan = WidgetNowSnapshot.from(
+            now: makeNow(plan: [NowView.PlanRow(item: planDone, done: true)], also: [alsoOne]),
+            serverURL: nil,
+            timezone: nil
+        )
+        #expect(allDonePlan.actionableRows.isEmpty)
+
+        let onlyNew = WidgetNowSnapshot.from(
+            now: makeNow(newItems: [newOne], also: [alsoOne]),
+            serverURL: nil,
+            timezone: nil
+        )
+        #expect(onlyNew.actionableRows.map(\.id) == ["n1"])
+
+        let emptyPlanAndNew = WidgetNowSnapshot.from(
+            now: makeNow(also: [alsoOne]),
+            serverURL: nil,
+            timezone: nil
+        )
+        #expect(emptyPlanAndNew.actionableRows.map(\.id) == ["a1"])
+    }
+
     @Test func restingSnapshotHidesNonUrgentItemsAndSchedulesEarlyRefresh() throws {
         let urgent = makeItem(id: "u1", title: "Urgent task", why: "deadline today", urgent: true)
         let planOpen = makeItem(id: "p1", title: "Regular task")
@@ -111,19 +161,10 @@ struct WidgetTests {
         let untilSoon = "2026-10-01T10:05:00Z"
 
         let restingWithoutUrgent = WidgetNowSnapshot.from(
-            now: NowView(
-                date: "2026-10-01",
-                area: nil,
-                areas: [],
+            now: makeNow(
                 plan: [NowView.PlanRow(item: planOpen, done: false)],
-                newItems: [],
-                also: [],
-                moreCount: 0,
-                urgent: [],
                 enoughUntil: untilSoon,
-                waitingCount: 0,
-                restingCount: 1,
-                away: nil
+                restingCount: 1
             ),
             serverURL: nil,
             timezone: nil
@@ -137,24 +178,8 @@ struct WidgetTests {
         let expected = try #require(Fmt.date(untilSoon)).addingTimeInterval(5)
         #expect(abs(next.timeIntervalSince(expected)) < 1)
 
-        let restingWithUrgent = WidgetNowSnapshot.from(
-            now: NowView(
-                date: "2026-10-01",
-                area: nil,
-                areas: [],
-                plan: [NowView.PlanRow(item: planOpen, done: false)],
-                newItems: [],
-                also: [],
-                moreCount: 0,
-                urgent: [urgent],
-                enoughUntil: untilSoon,
-                waitingCount: 0,
-                restingCount: 1,
-                away: nil
-            ),
-            serverURL: nil,
-            timezone: nil
-        )
+        var restingWithUrgent = restingWithoutUrgent
+        restingWithUrgent.now?.urgent = [urgent]
         #expect(restingWithUrgent.actionableRows.map(\.id) == ["u1"])
         #expect(restingWithUrgent.remainingCount == 1)
     }
@@ -174,16 +199,8 @@ struct WidgetTests {
         let store = WidgetSnapshotStore(directory: dir)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let allNow = NowView(
-            date: "2026-10-01", area: nil, areas: ["home", "tuit"],
-            plan: [], newItems: [], also: [], moreCount: 0,
-            urgent: [], enoughUntil: nil, waitingCount: 0, restingCount: 0, away: nil
-        )
-        let homeNow = NowView(
-            date: "2026-10-01", area: "home", areas: ["home", "tuit"],
-            plan: [], newItems: [], also: [], moreCount: 0,
-            urgent: [], enoughUntil: nil, waitingCount: 0, restingCount: 0, away: nil
-        )
+        let allNow = makeNow(area: nil, areas: ["home", "tuit"])
+        let homeNow = makeNow(area: "home", areas: ["home", "tuit"])
         store.save(.from(now: allNow, serverURL: "https://tuit.example.com", timezone: "Australia/Sydney"))
         store.save(.from(now: homeNow, serverURL: "https://tuit.example.com", timezone: "Australia/Sydney"))
 
@@ -201,19 +218,12 @@ struct WidgetTests {
         let alsoItems = (1...20).map { i in
             makeItem(id: "a\(i)", title: "Task \(i)", brief: longBrief)
         }
-        let now = NowView(
-            date: "2026-10-01",
-            area: nil,
+        let now = makeNow(
             areas: ["home"],
             plan: [NowView.PlanRow(item: makeItem(id: "p1", title: "Plan 1", brief: longBrief), done: false)],
-            newItems: [],
             also: alsoItems,
             moreCount: 5,
-            urgent: [],
-            enoughUntil: nil,
-            waitingCount: 2,
-            restingCount: 0,
-            away: nil
+            waitingCount: 2
         )
         let original = WidgetNowSnapshot.from(now: now, serverURL: "https://tuit.example.com", timezone: "Australia/Sydney")
         let encoded = try #require(WatchWire.encode(original))
@@ -331,9 +341,7 @@ struct WidgetTests {
         let a2 = makeItem(id: "a2", title: "Also 2")
         let a3 = makeItem(id: "a3", title: "Also 3")
 
-        let now = NowView(
-            date: "2026-10-01",
-            area: nil,
+        let now = makeNow(
             areas: ["home"],
             plan: [
                 NowView.PlanRow(item: u1, done: false), // duplicates urgent
@@ -343,12 +351,7 @@ struct WidgetTests {
             ],
             newItems: [n1],
             also: [a1, a2, a3],
-            moreCount: 0,
-            urgent: [u1],
-            enoughUntil: nil,
-            waitingCount: 0,
-            restingCount: 0,
-            away: nil
+            urgent: [u1]
         )
         let snap = WidgetNowSnapshot.from(now: now, serverURL: nil, timezone: nil)
 
