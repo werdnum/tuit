@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -20,10 +21,18 @@ final class OfflineStore {
         var cursor: String?
         /// The server's ids for captures made here, by the stand-in ids screens may still hold.
         var captured: [String: Captured]?
+        /// Verified personal account id (`me.user.id`) for isolating preserved edits on expiry.
+        var userId: String?
     }
     struct Captured: Codable {
         var id: String
         var revision: Int
+    }
+    private struct PreservedOutbox: Codable {
+        var server: String
+        var userId: String
+        var pending: [Pending]
+        var captured: [String: Captured]?
     }
 
     private var state: State
@@ -33,9 +42,30 @@ final class OfflineStore {
     private var responses: [String: Data] = [:]
     private static var current: OfflineStore?
 
-    static func open(server: String, identity: String) -> OfflineStore {
-        let file = file(for: identity)
-        if let current, current.active, current.state.server == server, current.file == file { return current }
+    static var defaultDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: "Tuit", directoryHint: .isDirectory)
+    }
+
+    static func canonicalServer(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !s.contains("://") { s = "https://\(s)" }
+        while s.hasSuffix("/") { s.removeLast() }
+        guard var comps = URLComponents(string: s), let host = comps.host?.lowercased() else {
+            return s.lowercased()
+        }
+        comps.scheme = comps.scheme?.lowercased()
+        comps.host = host
+        if (comps.scheme == "https" && comps.port == 443) || (comps.scheme == "http" && comps.port == 80) {
+            comps.port = nil
+        }
+        return comps.string ?? s
+    }
+
+    static func open(server: String, identity: String, in directory: URL = defaultDirectory) -> OfflineStore {
+        let file = file(for: identity, in: directory)
+        if let current, current.active,
+           canonicalServer(current.state.server) == canonicalServer(server),
+           current.file == file { return current }
         let store = OfflineStore(server: server, file: file)
         current = store
         return store
@@ -62,7 +92,7 @@ final class OfflineStore {
         if FileManager.default.fileExists(atPath: file.path) {
             do {
                 let saved = try JSONDecoder().decode(State.self, from: Data(contentsOf: file))
-                if saved.server == server { state = saved }
+                if Self.canonicalServer(saved.server) == Self.canonicalServer(server) { state = saved }
                 else { try FileManager.default.removeItem(at: file) }
             } catch {
                 // Keep the original file for recovery; never overwrite an unreadable outbox.
@@ -72,8 +102,28 @@ final class OfflineStore {
         }
     }
 
-    static func file(for identity: String) -> URL {
-        URL.applicationSupportDirectory.appending(path: "Tuit/offline-\(identity).json")
+    static func file(for identity: String, in directory: URL = defaultDirectory) -> URL {
+        directory.appending(path: "offline-\(identity).json")
+    }
+
+    static func preservedFile(server: String, userId: String, in directory: URL = defaultDirectory) -> URL {
+        let canonical = canonicalServer(server)
+        let digest = SHA256.hash(data: Data("\(canonical)\n\(userId)".utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+        return directory.appending(path: "pending-\(digest).json")
+    }
+
+    var knownUserId: String? { Self.verifiedUserId(in: state) }
+
+    private static func verifiedUserId(in state: State) -> String? {
+        if let uid = state.userId, !uid.isEmpty { return uid }
+        guard let data = state.snapshots[key("/me")]?.data,
+              let me = try? API.decoder.decode(Me.self, from: data),
+              me.agent == nil,
+              let uid = me.user?.id, !uid.isEmpty
+        else { return nil }
+        return uid
     }
 
     static func key(_ path: String, _ query: [String: String] = [:]) -> String {
@@ -245,6 +295,11 @@ final class OfflineStore {
         guard active else { throw CancellationError() }
         var next = state
         next.snapshots[Self.key(path, query)] = Snapshot(data: data, savedAt: .now)
+        if path == "/me", query.isEmpty,
+           let me = try? API.decoder.decode(Me.self, from: data),
+           me.agent == nil, let uid = me.user?.id, !uid.isEmpty {
+            next.userId = uid
+        }
         if path == "/tasks", query.isEmpty, let list = try? API.decoder.decode(TaskList.self, from: data) {
             let allowed = Set(list.tasks.map(\.id))
             next.snapshots = next.snapshots.filter { key, snapshot in
@@ -356,27 +411,166 @@ final class OfflineStore {
         }
     }
 
-    func clear() {
+    func clear(deleteFile: Bool = true) {
         active = false
         state.snapshots = [:]
         state.pending = []
         responses = [:]
+        guard deleteFile else { return }
         do { if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) } }
         catch { storageError = "Couldn't remove saved data: \(error.localizedDescription)" }
+    }
+
+    /// Saves unsynced edits for this verified `(server, userId)` so an expired sign-in can
+    /// recover them once the same account signs back in to the same server.
+    func preservePending(for userId: String) throws {
+        guard active, !state.pending.isEmpty, !userId.isEmpty else { return }
+        try Self.writePreservedPending(
+            state.pending,
+            captured: state.captured,
+            server: state.server,
+            userId: userId,
+            in: file.deletingLastPathComponent()
+        )
+    }
+
+    /// Restores any pending edits preserved across an earlier authentication expiry for this
+    /// exact `(server, userId)`, committing them before removing the recovery file so each
+    /// edit is recovered at most once.
+    @discardableResult
+    func restorePreservedPending(for userId: String) throws -> Int {
+        guard active, !userId.isEmpty else { return 0 }
+        let directory = file.deletingLastPathComponent()
+        let canonical = Self.canonicalServer(state.server)
+        let target = Self.preservedFile(server: canonical, userId: userId, in: directory)
+        guard FileManager.default.fileExists(atPath: target.path) else { return 0 }
+        let data = try Data(contentsOf: target)
+        guard let preserved = try? JSONDecoder().decode(PreservedOutbox.self, from: data),
+              Self.canonicalServer(preserved.server) == canonical,
+              preserved.userId == userId
+        else { return 0 }
+        if preserved.pending.isEmpty {
+            try? FileManager.default.removeItem(at: target)
+            return 0
+        }
+        var next = state
+        let existingIDs = Set(next.pending.map(\.id))
+        let restored = preserved.pending.filter { !existingIDs.contains($0.id) }
+        if !restored.isEmpty {
+            next.pending = restored + next.pending
+        }
+        if let oldCaptured = preserved.captured {
+            var mergedCaptured = next.captured ?? [:]
+            for (k, v) in oldCaptured where mergedCaptured[k] == nil {
+                mergedCaptured[k] = v
+            }
+            next.captured = mergedCaptured
+        }
+        try commit(next)
+        try? FileManager.default.removeItem(at: target)
+        return restored.count
+    }
+
+    static func discardPreservedPending(server: String, userId: String, in directory: URL = defaultDirectory) {
+        guard !userId.isEmpty else { return }
+        let target = preservedFile(server: canonicalServer(server), userId: userId, in: directory)
+        try? FileManager.default.removeItem(at: target)
+    }
+
+    /// Rescues pending edits from orphaned `offline-*.json` files left behind when Keychain
+    /// credentials were cleared outside the main session (e.g. a widget or background refresh 401),
+    /// then deletes the orphaned files so signed-out snapshots do not linger on disk.
+    static func rescueOrphanedStores(in directory: URL = defaultDirectory) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        else { return }
+        for url in files where url.lastPathComponent.hasPrefix("offline-") && url.pathExtension == "json" {
+            if let data = try? Data(contentsOf: url),
+               let saved = try? JSONDecoder().decode(State.self, from: data),
+               !saved.pending.isEmpty,
+               let userId = verifiedUserId(in: saved) {
+                do {
+                    try writePreservedPending(
+                        saved.pending,
+                        captured: saved.captured,
+                        server: saved.server,
+                        userId: userId,
+                        in: directory
+                    )
+                    try? FileManager.default.removeItem(at: url)
+                } catch {
+                    continue
+                }
+            } else {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    static func resetAll(in directory: URL = defaultDirectory) {
+        if let current, current.file.deletingLastPathComponent() == directory {
+            current.clear()
+            self.current = nil
+        }
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        else { return }
+        for url in files where url.pathExtension == "json"
+            && (url.lastPathComponent.hasPrefix("offline-") || url.lastPathComponent.hasPrefix("pending-")) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private static func writePreservedPending(
+        _ pending: [Pending],
+        captured: [String: Captured]?,
+        server: String,
+        userId: String,
+        in directory: URL
+    ) throws {
+        guard !pending.isEmpty, !userId.isEmpty else { return }
+        let canonical = canonicalServer(server)
+        let target = preservedFile(server: canonical, userId: userId, in: directory)
+        var merged = pending
+        var mergedCaptured = captured ?? [:]
+        if FileManager.default.fileExists(atPath: target.path),
+           let existingData = try? Data(contentsOf: target),
+           let existing = try? JSONDecoder().decode(PreservedOutbox.self, from: existingData),
+           canonicalServer(existing.server) == canonical,
+           existing.userId == userId {
+            let seen = Set(merged.map(\.id))
+            merged = existing.pending.filter { !seen.contains($0.id) } + merged
+            for (k, v) in existing.captured ?? [:] where mergedCaptured[k] == nil {
+                mergedCaptured[k] = v
+            }
+        }
+        let payload = PreservedOutbox(
+            server: canonical,
+            userId: userId,
+            pending: merged,
+            captured: mergedCaptured.isEmpty ? nil : mergedCaptured
+        )
+        try writeProtected(try JSONEncoder().encode(payload), to: target, directory: directory)
+    }
+
+    private static func writeProtected(_ data: Data, to target: URL, directory: URL) throws {
+        var directory = directory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+        // Apply attributes before the durable write, so attribute failure cannot report
+        // failure after an outbox item was already saved on disk.
+        try data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     private func commit(_ next: State) throws {
         guard active else { throw CancellationError() }
         if unreadable { throw APIError.server(storageError ?? "Saved data is unavailable.") }
         do {
-            var directory = file.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try directory.setResourceValues(values)
-            // Apply attributes before the durable write, so attribute failure cannot report
-            // failure after an outbox item was already saved on disk.
-            try JSONEncoder().encode(next).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try Self.writeProtected(
+                try JSONEncoder().encode(next),
+                to: file,
+                directory: file.deletingLastPathComponent()
+            )
             state = next
             storageError = nil
         } catch {

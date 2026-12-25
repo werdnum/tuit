@@ -17,10 +17,10 @@ nonisolated struct IdentityProvider: Codable, Sendable {
         case revocationEndpoint = "revocation_endpoint"
     }
 
-    static func discover() async throws -> IdentityProvider {
+    static func discover(urlSession: URLSession = .shared) async throws -> IdentityProvider {
         guard let issuer = URL(string: issuer) else { throw APIError.server("This build has no identity provider.") }
         let url = issuer.appending(path: ".well-known/openid-configuration")
-        let (data, response) = try await URLSession.shared.data(from: url)
+        let (data, response) = try await urlSession.data(from: url)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw APIError.server("The sign-in service isn't answering. Try again later.")
         }
@@ -114,7 +114,7 @@ final class Credentials {
 
     /// A token to send now. Renews the access token a little before it lapses; several callers
     /// (and the widget extension) share one renewal via Keychain cache + file lock.
-    func accessToken(forceRefresh: Bool = false) async throws -> String {
+    func accessToken(forceRefresh: Bool = false, urlSession: URLSession = .shared) async throws -> String {
         switch kind {
         case .pasted(let token):
             return token
@@ -127,14 +127,14 @@ final class Credentials {
                 return cached.token
             }
             if let refreshing { return try await refreshing.value }
-            let task = Task { try await self.renew(provider, refresh, forceRefresh: forceRefresh) }
+            let task = Task { try await self.renew(provider, refresh, forceRefresh: forceRefresh, urlSession: urlSession) }
             refreshing = task
             defer { refreshing = nil }
             return try await task.value
         }
     }
 
-    private func renew(_ provider: IdentityProvider, _ refresh: String, forceRefresh: Bool) async throws -> String {
+    private func renew(_ provider: IdentityProvider, _ refresh: String, forceRefresh: Bool, urlSession: URLSession) async throws -> String {
         let lockFD = try await Self.acquireRefreshLock()
         defer { Self.releaseRefreshLock(lockFD) }
 
@@ -153,7 +153,7 @@ final class Credentials {
                 "grant_type": "refresh_token",
                 "refresh_token": currentRefresh,
                 "client_id": IdentityProvider.clientId,
-            ])
+            ], urlSession: urlSession)
         } catch APIError.unauthenticated {
             // Revoked, or unused for longer than the provider keeps offline sessions.
             // Only clear if the stored refresh token hasn't already been replaced.
@@ -213,14 +213,14 @@ final class Credentials {
     }
 
     /// Ends the provider's session for this app. Best effort: signing out locally always works.
-    func revoke() async {
+    func revoke(urlSession: URLSession = .shared) async {
         guard case .provider(let provider, let refresh) = kind, let endpoint = provider.revocationEndpoint else { return }
         let currentRefresh = Keychain.read(Self.refreshKey) ?? refresh
         _ = try? await TokenGrant.post(endpoint, [
             "token": currentRefresh,
             "token_type_hint": "refresh_token",
             "client_id": IdentityProvider.clientId,
-        ])
+        ], urlSession: urlSession)
     }
 }
 
@@ -236,8 +236,8 @@ struct TokenGrant: Decodable {
         case expiresIn = "expires_in"
     }
 
-    static func request(_ endpoint: URL, _ form: [String: String]) async throws -> TokenGrant {
-        let (data, status) = try await post(endpoint, form)
+    static func request(_ endpoint: URL, _ form: [String: String], urlSession: URLSession = .shared) async throws -> TokenGrant {
+        let (data, status) = try await post(endpoint, form, urlSession: urlSession)
         if status == 400 || status == 401 {
             // invalid_grant: the code or refresh token is no good any more.
             throw APIError.unauthenticated
@@ -246,7 +246,7 @@ struct TokenGrant: Decodable {
         return try JSONDecoder().decode(TokenGrant.self, from: data)
     }
 
-    static func post(_ endpoint: URL, _ form: [String: String]) async throws -> (Data, Int) {
+    static func post(_ endpoint: URL, _ form: [String: String], urlSession: URLSession = .shared) async throws -> (Data, Int) {
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.timeoutInterval = 20
@@ -256,7 +256,7 @@ struct TokenGrant: Decodable {
         // URLComponents leaves "+" alone, which a form body would read as a space.
         req.httpBody = Data((comps.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
         do {
-            let (data, response) = try await URLSession.shared.data(for: req)
+            let (data, response) = try await urlSession.data(for: req)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         } catch {
             throw APIError.transport("Couldn't reach the sign-in service. \(error.localizedDescription)")

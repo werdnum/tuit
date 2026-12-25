@@ -30,9 +30,19 @@ final class Session {
     private var authSession: ASWebAuthenticationSession?
     private let presenter = Presenter()
     private(set) var offlineStore: OfflineStore?
+    private let storageDirectory: URL
+    private let userDefaults: UserDefaults
+    private let urlSession: URLSession
 
-    init() {
-        serverURL = UserDefaults.standard.string(forKey: Self.serverKey) ?? Self.defaultServer
+    init(
+        storageDirectory: URL = OfflineStore.defaultDirectory,
+        userDefaults: UserDefaults = .standard,
+        urlSession: URLSession = .shared
+    ) {
+        self.storageDirectory = storageDirectory
+        self.userDefaults = userDefaults
+        self.urlSession = urlSession
+        serverURL = userDefaults.string(forKey: Self.serverKey) ?? Self.defaultServer
         credentials = Credentials.stored()
         #if DEBUG
         // For simulator runs and screenshots: `simctl launch` with TUIT_SERVER and TUIT_TOKEN.
@@ -41,13 +51,15 @@ final class Session {
             serverURL = server
             credentials = .debug(debugToken)
         }
-        if env["TUIT_RESET_OFFLINE"] == "1", let credentials {
-            try? FileManager.default.removeItem(at: OfflineStore.file(for: credentials.offlineIdentity))
+        if env["TUIT_RESET_OFFLINE"] == "1" {
+            OfflineStore.resetAll(in: storageDirectory)
         }
         #endif
         if let credentials {
             TuitGroup.savedServerURL = serverURL
-            offlineStore = OfflineStore.open(server: serverURL, identity: credentials.offlineIdentity)
+            offlineStore = OfflineStore.open(server: serverURL, identity: credentials.offlineIdentity, in: storageDirectory)
+        } else {
+            OfflineStore.rescueOrphanedStores(in: storageDirectory)
         }
         if let data = offlineStore?.cached("/me") { me = try? API.decoder.decode(Me.self, from: data) }
         if let zone = me?.timezone.flatMap(TimeZone.init(identifier:)) { Household.zone = zone }
@@ -57,7 +69,7 @@ final class Session {
 
     var api: API? {
         guard let credentials, let base = URL(string: serverURL) else { return nil }
-        return API(base: base, credentials: credentials, offlineStore: offlineStore)
+        return API(base: base, credentials: credentials, offlineStore: offlineStore, urlSession: urlSession)
     }
 
     func name(of userId: String) -> String {
@@ -100,7 +112,7 @@ final class Session {
     private func startSignIn(host: String) async {
         let provider: IdentityProvider
         do {
-            provider = try await IdentityProvider.discover()
+            provider = try await IdentityProvider.discover(urlSession: urlSession)
         } catch {
             self.error = error.localizedDescription
             signingIn = false
@@ -169,7 +181,7 @@ final class Session {
                 "code_verifier": verifier,
                 "redirect_uri": redirect,
                 "client_id": IdentityProvider.clientId,
-            ])
+            ], urlSession: urlSession)
             guard let credentials = Credentials.signedIn(provider, grant) else {
                 error = "The sign-in service didn't allow staying signed in. Try again."
                 return
@@ -189,43 +201,75 @@ final class Session {
             error = "That doesn't look like a web address."
             return
         }
-        remember(.pasted(raw.trimmingCharacters(in: .whitespacesAndNewlines)))
+        error = nil
+        let nextCredentials = Credentials.pasted(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        remember(nextCredentials)
         await refreshMe()
-        if me == nil { signOutLocally() }
+        if credentials === nextCredentials, me == nil { signOutLocally() }
     }
 
     private func remember(_ credentials: Credentials) {
-        UserDefaults.standard.set(serverURL, forKey: Self.serverKey)
+        userDefaults.set(serverURL, forKey: Self.serverKey)
         TuitGroup.savedServerURL = serverURL
         offlineStore?.clear()
-        offlineStore = OfflineStore.open(server: serverURL, identity: credentials.offlineIdentity)
+        offlineStore = OfflineStore.open(server: serverURL, identity: credentials.offlineIdentity, in: storageDirectory)
         caughtUp = false
         me = nil
         self.credentials = credentials
     }
 
+    private var verifiedUserId: String? {
+        if let me {
+            return me.agent == nil ? me.user?.id : nil
+        }
+        return offlineStore?.knownUserId
+    }
+
     func refreshMe() async {
-        guard let api else { return }
+        guard let credentials, let store = offlineStore, let api else { return }
         do {
-            me = try await api.get("/me")
-            if let zone = me?.timezone.flatMap(TimeZone.init(identifier:)) { Household.zone = zone }
-            if me?.agent != nil {
+            let loaded: Me = try await api.get("/me")
+            guard self.credentials === credentials, self.offlineStore === store else { return }
+            me = loaded
+            if let zone = loaded.timezone.flatMap(TimeZone.init(identifier:)) { Household.zone = zone }
+            if loaded.agent != nil {
                 error = "That token belongs to an agent. Use a personal token or sign in."
                 signOutLocally()
+                return
+            }
+            error = nil
+            if let userId = loaded.user?.id,
+               !store.offline,
+               ((try? store.restorePreservedPending(for: userId)) ?? 0) > 0 {
+                changeTick += 1
             }
         } catch {
+            guard self.credentials === credentials, self.offlineStore === store else { return }
             handle(error)
         }
     }
 
     func signOut() async {
         let old = credentials
-        signOutLocally()
-        await old?.revoke()
+        signOutLocally(preservePending: false)
+        await old?.revoke(urlSession: urlSession)
     }
 
-    private func signOutLocally() {
-        offlineStore?.clear()
+    private func signOutLocally(preservePending: Bool = false) {
+        let userId = verifiedUserId
+        var preservedOK = true
+        if preservePending {
+            if let store = offlineStore, let userId, !store.pending.isEmpty {
+                do {
+                    try store.preservePending(for: userId)
+                } catch {
+                    preservedOK = false
+                }
+            }
+        } else if let userId {
+            OfflineStore.discardPreservedPending(server: serverURL, userId: userId, in: storageDirectory)
+        }
+        offlineStore?.clear(deleteFile: preservedOK)
         offlineStore = nil
         Credentials.clear()
         credentials = nil
@@ -245,9 +289,12 @@ final class Session {
     /// Screens route errors here so a revoked token lands on the sign-in screen.
     @discardableResult
     func handle(_ err: Error) -> String {
-        if case APIError.unauthenticated = err {
-            signOutLocally()
-            error = APIError.unauthenticated.errorDescription
+        if case APIError.unauthenticated = err, isSignedIn {
+            let hadPending = offlineStore?.pending.isEmpty == false && verifiedUserId != nil
+            signOutLocally(preservePending: true)
+            error = hadPending
+                ? "You've been signed out. Sign in again to sync your saved changes."
+                : APIError.unauthenticated.errorDescription
         }
         return err.localizedDescription
     }
@@ -271,16 +318,20 @@ final class Session {
     }
 
     func syncPending() async {
-        guard let api else { return }
-        let settled = offlineStore?.settled
+        guard let credentials, let store = offlineStore, let api else { return }
+        let settled = store.settled
         do {
             try await api.sync()
-            if offlineStore?.settled != settled { changeTick += 1 }
-        } catch { handle(error) }
+            guard self.credentials === credentials, self.offlineStore === store else { return }
+            if store.settled != settled { changeTick += 1 }
+        } catch {
+            guard self.credentials === credentials, self.offlineStore === store else { return }
+            handle(error)
+        }
     }
 
     func checkForChanges() async {
-        guard let api, let store = offlineStore else { return }
+        guard let credentials, let store = offlineStore, let api else { return }
         let wasOffline = store.offline
         let first = !caughtUp
         do {
@@ -290,6 +341,7 @@ final class Session {
             var cursor = store.cursor
             while true {
                 let page: ChangePage = try await api.get("/changes", query: ["after": cursor ?? "latest", "limit": "500"])
+                guard self.credentials === credentials, self.offlineStore === store else { return }
                 changed.formUnion(page.events.compactMap(\.task?.id))
                 let more = cursor != nil && page.events.count >= 500
                 cursor = page.cursor
@@ -298,25 +350,28 @@ final class Session {
             guard first || wasOffline || store.cursor != cursor else { return }
             changeTick += 1
             // Only move on once everything it points past is saved; otherwise the next poll redoes it.
-            if try await refreshSaved(changed: changed) {
+            if try await refreshSaved(changed: changed, credentials: credentials, store: store) {
+                guard self.credentials === credentials, self.offlineStore === store else { return }
                 try store.setCursor(cursor)
                 caughtUp = true
             }
         } catch is CancellationError {
             return
         } catch {
+            guard self.credentials === credentials, self.offlineStore === store else { return }
             handle(error)
         }
     }
 
     /// Saves Now, the full task list, and the detail and history of tasks that moved, so browsing
     /// and search work on a trip. False when the connection dropped part-way.
-    private func refreshSaved(changed: Set<String>) async throws -> Bool {
-        guard let api, let store = offlineStore else { return false }
+    private func refreshSaved(changed: Set<String>, credentials: Credentials, store: OfflineStore) async throws -> Bool {
+        guard let api, self.credentials === credentials, self.offlineStore === store else { return false }
         let now: NowView? = try? await api.get("/now")
+        guard self.credentials === credentials, self.offlineStore === store else { return false }
         if let now { publishNow(now) }
         let list: TaskList = try await api.get("/tasks")
-        guard !store.offline else { return false }
+        guard self.credentials === credentials, self.offlineStore === store, !store.offline else { return false }
         for task in store.staleDetails(in: list.tasks, changed: changed, now: now) {
             try Task.checkCancellation()
             do {
@@ -324,7 +379,7 @@ final class Session {
             } catch APIError.notFound {
                 continue // Gone since the list was read.
             }
-            if store.offline { return false }
+            guard self.credentials === credentials, self.offlineStore === store, !store.offline else { return false }
         }
         return true
     }

@@ -128,9 +128,12 @@ struct API {
         _ method: String, _ path: String, query: [String: String] = [:], body: Data?, asOf: Date? = nil
     ) async throws -> Data {
         do {
-            return try await attempt(method, path, query: query, body: body, asOf: asOf, token: credentials.accessToken())
+            return try await attempt(
+                method, path, query: query, body: body, asOf: asOf,
+                token: credentials.accessToken(urlSession: urlSession)
+            )
         } catch APIError.unauthenticated where credentials.canRefresh {
-            let fresh = try await credentials.accessToken(forceRefresh: true)
+            let fresh = try await credentials.accessToken(forceRefresh: true, urlSession: urlSession)
             return try await attempt(method, path, query: query, body: body, asOf: asOf, token: fresh)
         }
     }
