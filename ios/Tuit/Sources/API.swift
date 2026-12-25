@@ -93,6 +93,7 @@ struct API {
             }
             return try Self.decoder.decode(T.self, from: data)
         }
+        let reachabilityGeneration = offlineStore?.reachabilityGeneration
         do {
             let data = try await request(method, path, query: query, body: encoded)
             let value = try Self.decoder.decode(T.self, from: data)
@@ -101,7 +102,9 @@ struct API {
             try? store.save(data, path: path, query: query)
             return try Self.decoder.decode(T.self, from: store.overlaid(data, path: path, query: query))
         } catch APIError.transport(let message) {
-            offlineStore?.setOffline(true)
+            if offlineStore?.reachabilityGeneration == reachabilityGeneration {
+                offlineStore?.setOffline(true)
+            }
             if method != "GET" { throw APIError.transport(message) }
             if method == "GET", let data = offlineStore?.cached(path, query: query) {
                 return try Self.decoder.decode(T.self, from: data)

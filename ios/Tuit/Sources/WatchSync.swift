@@ -32,13 +32,18 @@ final class WatchSync: NSObject {
         session.activate()
     }
 
-    func publish(now: NowView, serverURL: String?, timezone: String?) {
+    func publish(
+        now: NowView,
+        serverURL: String?,
+        timezone: String?,
+        snapshotStore: WidgetSnapshotStore = .shared
+    ) {
         let snapshot = WidgetNowSnapshot.from(
             now: now,
             serverURL: serverURL ?? serverURLProvider(),
             timezone: timezone ?? timezoneProvider()
         )
-        WidgetSnapshotStore.shared.save(snapshot)
+        snapshotStore.save(snapshot)
         WidgetCenter.shared.reloadAllTimelines()
 
         // Only unfiltered Now drives the Apple Watch app and complications.
@@ -47,11 +52,16 @@ final class WatchSync: NSObject {
         }
     }
 
-    func publishSignedOut() {
-        WidgetSnapshotStore.shared.clearAll()
-        WidgetPageStore.shared.clearAll()
+    func publishSignedOut(
+        snapshotStore: WidgetSnapshotStore = .shared,
+        clearPages: Bool = true
+    ) {
+        snapshotStore.clearAll()
+        if clearPages {
+            WidgetPageStore.shared.clearAll()
+        }
         let signedOut = WidgetNowSnapshot.signedOut()
-        WidgetSnapshotStore.shared.save(signedOut)
+        snapshotStore.save(signedOut)
         WidgetCenter.shared.reloadAllTimelines()
         pushToWatch(signedOut)
     }

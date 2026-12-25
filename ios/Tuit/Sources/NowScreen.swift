@@ -13,11 +13,11 @@ final class NowScreenModel {
     @discardableResult
     func selectArea(
         _ selected: String?,
-        offlineStore: OfflineStore?,
+        session: Session,
         navigation: AppNavigation? = nil
     ) -> Bool {
-        if offlineStore?.offline == true,
-           offlineStore?.cached("/now", query: selected.map { ["area": $0] } ?? [:]) == nil {
+        if session.offlineStore?.offline == true,
+           session.offlineStore?.cached("/now", query: selected.map { ["area": $0] } ?? [:]) == nil {
             error = "This area's Now view hasn't been saved yet. Use Tasks to browse saved tasks offline."
             if let navigation, navigation.nowArea != area {
                 navigation.nowArea = area
@@ -35,23 +35,19 @@ final class NowScreenModel {
         return true
     }
 
-    func load(
-        api: API?,
-        offlineStore: OfflineStore?,
-        publishNow: (NowView) -> Void,
-        handleError: (Error) -> String
-    ) async {
+    func load(session: Session) async {
         loadGeneration += 1
         let generation = loadGeneration
-        guard let api else {
+        guard let api = session.api else {
             busy = false
             return
         }
+        let store = session.offlineStore
         let firstPage = area.map { ["area": $0] } ?? [:]
         // Offline, only the first page is saved; asking for more would miss it.
-        let expanded = limit != NowScreen.pageSize && offlineStore?.offline != true
+        let expanded = limit != NowScreen.pageSize && store?.offline != true
         // A saved first page would collapse an expanded list while it reloads, so keep what's shown.
-        if !expanded, let data = offlineStore?.cached("/now", query: firstPage) {
+        if !expanded, let data = store?.cached("/now", query: firstPage) {
             now = try? API.decoder.decode(NowView.self, from: data)
         } else if now?.area != area {
             now = nil
@@ -68,24 +64,19 @@ final class NowScreenModel {
             let loaded: NowView = try await api.get("/now", query: query)
             guard generation == loadGeneration else { return }
             now = loaded
-            publishNow(loaded)
+            session.publishNow(loaded)
             error = nil
         } catch is CancellationError {
             return
         } catch {
             guard generation == loadGeneration else { return }
-            self.error = handleError(error)
+            self.error = session.handle(error)
         }
     }
 
-    func more(
-        api: API?,
-        offlineStore: OfflineStore?,
-        publishNow: (NowView) -> Void,
-        handleError: (Error) -> String
-    ) async {
+    func more(session: Session) async {
         limit += NowScreen.pageSize
-        await load(api: api, offlineStore: offlineStore, publishNow: publishNow, handleError: handleError)
+        await load(session: session)
     }
 }
 
@@ -102,7 +93,7 @@ struct NowScreen: View {
         Binding(
             get: { model.area },
             set: { selected in
-                if model.selectArea(selected, offlineStore: session.offlineStore, navigation: navigation) {
+                if model.selectArea(selected, session: session, navigation: navigation) {
                     Task { await load() }
                 }
             }
@@ -136,7 +127,7 @@ struct NowScreen: View {
         }
         .onChange(of: navigation.nowArea) { _, linkedArea in
             guard model.area != linkedArea else { return }
-            if model.selectArea(linkedArea, offlineStore: session.offlineStore, navigation: navigation) {
+            if model.selectArea(linkedArea, session: session, navigation: navigation) {
                 Task { await load() }
             }
         }
@@ -368,12 +359,7 @@ struct NowScreen: View {
     }
 
     private func load() async {
-        await model.load(
-            api: session.api,
-            offlineStore: session.offlineStore,
-            publishNow: { session.publishNow($0) },
-            handleError: { session.handle($0) }
-        )
+        await model.load(session: session)
     }
 
     private func act(_ item: QueueItem, _ fn: (API) async throws -> Void) async {
@@ -410,12 +396,7 @@ struct NowScreen: View {
     }
 
     private func more() async {
-        await model.more(
-            api: session.api,
-            offlineStore: session.offlineStore,
-            publishNow: { session.publishNow($0) },
-            handleError: { session.handle($0) }
-        )
+        await model.more(session: session)
     }
 }
 
@@ -603,12 +584,11 @@ struct CaptureField: View {
     static func submit(
         rawText: String,
         area: String?,
-        api: API?,
-        handleError: (Error) -> String,
+        session: Session,
         onAccepted: () -> Void = {},
         onAdded: () async -> Void = {}
     ) async -> (sent: Bool, error: String?) {
-        guard let title = resolvedTitle(for: rawText, area: area), let api else {
+        guard let title = resolvedTitle(for: rawText, area: area), let api = session.api else {
             return (false, nil)
         }
         do {
@@ -621,7 +601,7 @@ struct CaptureField: View {
             await onAdded()
             return (true, nil)
         } catch {
-            return (false, handleError(error))
+            return (false, session.handle(error))
         }
     }
 
@@ -632,8 +612,7 @@ struct CaptureField: View {
         let outcome = await Self.submit(
             rawText: text,
             area: area,
-            api: session.api,
-            handleError: { session.handle($0) },
+            session: session,
             onAccepted: {
                 text = ""
                 error = nil

@@ -152,40 +152,50 @@ nonisolated private final class LockedArray<Element: Sendable>: @unchecked Senda
 @Suite(.serialized) @MainActor
 struct NowScreenTests {
     private struct Fixture {
-        let store: OfflineStore
-        let api: API
+        let storageDir: URL
+        let widgetDir: URL
+        let suiteName: String
         let session: Session
+        let widgetStore: WidgetSnapshotStore
         let navigation: AppNavigation
         let model: NowScreenModel
 
+        var store: OfflineStore { session.offlineStore! }
+
         func cleanup() {
             NowScreenTransport.setHandler(nil)
-            store.clear()
-            WidgetSnapshotStore.shared.clearAll()
-            Credentials.clear()
+            OfflineStore.resetAll(in: storageDir)
+            try? FileManager.default.removeItem(at: storageDir)
+            try? FileManager.default.removeItem(at: widgetDir)
+            UserDefaults.standard.removePersistentDomain(forName: suiteName)
         }
     }
 
     private func makeFixture(server: String = "https://now-screen-tests.example") -> Fixture {
-        WidgetSnapshotStore.shared.clearAll()
-        let store = OfflineStore(
-            server: server,
-            file: FileManager.default.temporaryDirectory.appending(path: "\(UUID())/offline.json")
-        )
+        let storageDir = FileManager.default.temporaryDirectory
+            .appending(path: "now-screen-storage-\(UUID())", directoryHint: .isDirectory)
+        let widgetDir = FileManager.default.temporaryDirectory
+            .appending(path: "now-screen-widgets-\(UUID())", directoryHint: .isDirectory)
+        let suiteName = "tuit.nowscreen.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [NowScreenTransport.self]
-        let api = API(
-            base: URL(string: server)!,
-            credentials: .debug("now-screen-test-token"),
-            offlineStore: store,
-            urlSession: URLSession(configuration: config)
+        let urlSession = URLSession(configuration: config)
+        let widgetStore = WidgetSnapshotStore(directory: widgetDir)
+        let session = Session(
+            storageDirectory: storageDir,
+            userDefaults: defaults,
+            urlSession: urlSession,
+            widgetSnapshotStore: widgetStore,
+            initialCredentials: .debug("now-screen-test-token")
         )
-        let session = Session()
         session.serverURL = server
         return Fixture(
-            store: store,
-            api: api,
+            storageDir: storageDir,
+            widgetDir: widgetDir,
+            suiteName: suiteName,
             session: session,
+            widgetStore: widgetStore,
             navigation: AppNavigation(),
             model: NowScreenModel()
         )
@@ -338,42 +348,25 @@ struct NowScreenTests {
             return (404, Data(#"{"error":"not_found","message":"Unexpected route"}"#.utf8))
         }
 
-        var published: [NowView] = []
-        let publish: (NowView) -> Void = { now in
-            published.append(now)
-            f.session.publishNow(now)
-        }
-
-        #expect(f.model.selectArea("a", offlineStore: f.store, navigation: f.navigation))
+        #expect(f.model.selectArea("a", session: f.session, navigation: f.navigation))
         let loadA = Task { @MainActor in
-            await f.model.load(
-                api: f.api,
-                offlineStore: f.store,
-                publishNow: publish,
-                handleError: { f.session.handle($0) }
-            )
+            await f.model.load(session: f.session)
         }
 
         _ = await gateA.waitUntilArrived()
         #expect(f.model.busy)
         #expect(f.model.now?.also.map(\.id) == ["cached-a"])
 
-        #expect(f.model.selectArea("b", offlineStore: f.store, navigation: f.navigation))
-        await f.model.load(
-            api: f.api,
-            offlineStore: f.store,
-            publishNow: publish,
-            handleError: { f.session.handle($0) }
-        )
+        #expect(f.model.selectArea("b", session: f.session, navigation: f.navigation))
+        await f.model.load(session: f.session)
 
         #expect(f.model.area == "b")
         #expect(f.navigation.nowArea == "b")
         #expect(f.model.now?.also.map(\.id) == ["fresh-b"])
         #expect(f.model.error == nil)
         #expect(!f.model.busy)
-        #expect(published.map(\.area) == ["b"])
-        #expect(WidgetSnapshotStore.shared.load(area: "b")?.now?.also.map(\.id) == ["fresh-b"])
-        #expect(WidgetSnapshotStore.shared.load(area: "a") == nil)
+        #expect(f.widgetStore.load(area: "b")?.now?.also.map(\.id) == ["fresh-b"])
+        #expect(f.widgetStore.load(area: "a") == nil)
 
         gateA.resume(status: 200, data: try encodeNow(freshA))
         await loadA.value
@@ -384,15 +377,13 @@ struct NowScreenTests {
         #expect(f.model.now?.also.map(\.id) == ["fresh-b"])
         #expect(f.model.error == nil)
         #expect(!f.model.busy)
-        #expect(published.map(\.area) == ["b"])
-        #expect(WidgetSnapshotStore.shared.load(area: "b")?.now?.also.map(\.id) == ["fresh-b"])
-        #expect(WidgetSnapshotStore.shared.load(area: "a") == nil)
+        #expect(f.widgetStore.load(area: "b")?.now?.also.map(\.id) == ["fresh-b"])
+        #expect(f.widgetStore.load(area: "a") == nil)
 
         let capture1 = await CaptureField.submit(
             rawText: "Follow up",
             area: f.model.area,
-            api: f.api,
-            handleError: { f.session.handle($0) }
+            session: f.session
         )
         #expect(capture1.sent)
         #expect(capture1.error == nil)
@@ -400,8 +391,7 @@ struct NowScreenTests {
         let capture2 = await CaptureField.submit(
             rawText: "Explicit override #home",
             area: f.model.area,
-            api: f.api,
-            handleError: { f.session.handle($0) }
+            session: f.session
         )
         #expect(capture2.sent)
         #expect(capture2.error == nil)
@@ -431,31 +421,15 @@ struct NowScreenTests {
             return (200, freshBData)
         }
 
-        var published: [NowView] = []
-        let publish: (NowView) -> Void = { now in
-            published.append(now)
-            f.session.publishNow(now)
-        }
-
         let loadAll = Task { @MainActor in
-            await f.model.load(
-                api: f.api,
-                offlineStore: f.store,
-                publishNow: publish,
-                handleError: { f.session.handle($0) }
-            )
+            await f.model.load(session: f.session)
         }
 
         _ = await gateAll.waitUntilArrived()
         #expect(f.model.now?.also.map(\.id) == ["cached-all"])
 
-        #expect(f.model.selectArea("b", offlineStore: f.store, navigation: f.navigation))
-        await f.model.load(
-            api: f.api,
-            offlineStore: f.store,
-            publishNow: publish,
-            handleError: { f.session.handle($0) }
-        )
+        #expect(f.model.selectArea("b", session: f.session, navigation: f.navigation))
+        await f.model.load(session: f.session)
 
         gateAll.resume(status: 200, data: try encodeNow(freshAll))
         await loadAll.value
@@ -463,9 +437,8 @@ struct NowScreenTests {
         #expect(f.model.area == "b")
         #expect(f.model.now?.area == "b")
         #expect(f.model.now?.also.map(\.id) == ["fresh-b"])
-        #expect(published.map(\.area) == ["b"])
-        #expect(WidgetSnapshotStore.shared.load(area: nil) == nil)
-        #expect(WidgetSnapshotStore.shared.load(area: "b")?.now?.also.map(\.id) == ["fresh-b"])
+        #expect(f.widgetStore.load(area: nil) == nil)
+        #expect(f.widgetStore.load(area: "b")?.now?.also.map(\.id) == ["fresh-b"])
     }
 
     @Test func staleServerAndAuthFailuresDoNotSurfaceErrorSignOutOrOverwriteB() async throws {
@@ -490,53 +463,33 @@ struct NowScreenTests {
                 return (200, freshBData)
             }
 
-            var published: [NowView] = []
-            var handledErrors: [String] = []
-
-            #expect(f.model.selectArea("a", offlineStore: f.store, navigation: f.navigation))
+            #expect(f.session.isSignedIn)
+            #expect(f.model.selectArea("a", session: f.session, navigation: f.navigation))
             let loadA = Task { @MainActor in
-                await f.model.load(
-                    api: f.api,
-                    offlineStore: f.store,
-                    publishNow: { published.append($0); f.session.publishNow($0) },
-                    handleError: {
-                        let msg = f.session.handle($0)
-                        handledErrors.append(msg)
-                        return msg
-                    }
-                )
+                await f.model.load(session: f.session)
             }
 
             _ = await gateA.waitUntilArrived()
-            #expect(f.model.selectArea("b", offlineStore: f.store, navigation: f.navigation))
-            await f.model.load(
-                api: f.api,
-                offlineStore: f.store,
-                publishNow: { published.append($0); f.session.publishNow($0) },
-                handleError: {
-                    let msg = f.session.handle($0)
-                    handledErrors.append(msg)
-                    return msg
-                }
-            )
+            #expect(f.model.selectArea("b", session: f.session, navigation: f.navigation))
+            await f.model.load(session: f.session)
 
             let body = Data(#"{"error":"failed","message":"Stale A failure"}"#.utf8)
             gateA.resume(status: status, data: body)
             await loadA.value
 
+            #expect(f.session.isSignedIn)
             #expect(f.model.area == "b")
             #expect(f.model.now?.also.map(\.id) == ["fresh-b"])
             #expect(f.model.error == nil)
             #expect(!f.model.busy)
-            #expect(handledErrors.isEmpty)
             #expect(f.session.error == nil)
-            #expect(published.map(\.area) == ["b"])
-            #expect(WidgetSnapshotStore.shared.load(area: "a") == nil)
+            #expect(f.widgetStore.load(area: "a") == nil)
+            #expect(f.widgetStore.load(area: "b")?.now?.also.map(\.id) == ["fresh-b"])
             #expect(CaptureField.resolvedTitle(for: "Still in B", area: f.model.area) == "Still in B #b")
         }
     }
 
-    @Test func staleTransportFailureDoesNotAffectSelectedAreaOrLoadingState() async throws {
+    @Test func staleTransportFailureDoesNotAffectSelectedAreaOfflineFlagOrLoadingState() async throws {
         let f = makeFixture()
         defer { f.cleanup() }
 
@@ -558,38 +511,21 @@ struct NowScreenTests {
             }
         }
 
-        var published: [NowView] = []
-        let publish: (NowView) -> Void = { published.append($0); f.session.publishNow($0) }
-
-        #expect(f.model.selectArea("a", offlineStore: f.store, navigation: f.navigation))
+        #expect(f.model.selectArea("a", session: f.session, navigation: f.navigation))
         let loadA = Task { @MainActor in
-            await f.model.load(
-                api: f.api,
-                offlineStore: f.store,
-                publishNow: publish,
-                handleError: { f.session.handle($0) }
-            )
+            await f.model.load(session: f.session)
         }
         _ = await gateA.waitUntilArrived()
 
-        #expect(f.model.selectArea("b", offlineStore: f.store, navigation: f.navigation))
-        await f.model.load(
-            api: f.api,
-            offlineStore: f.store,
-            publishNow: publish,
-            handleError: { f.session.handle($0) }
-        )
+        #expect(f.model.selectArea("b", session: f.session, navigation: f.navigation))
+        await f.model.load(session: f.session)
         #expect(!f.model.busy)
+        #expect(!f.store.offline)
 
         // Start C and keep it in flight while stale A fails with a transport error.
-        #expect(f.model.selectArea("c", offlineStore: f.store, navigation: f.navigation))
+        #expect(f.model.selectArea("c", session: f.session, navigation: f.navigation))
         let loadC = Task { @MainActor in
-            await f.model.load(
-                api: f.api,
-                offlineStore: f.store,
-                publishNow: publish,
-                handleError: { f.session.handle($0) }
-            )
+            await f.model.load(session: f.session)
         }
         _ = await gateC.waitUntilArrived()
         #expect(f.model.busy)
@@ -597,17 +533,18 @@ struct NowScreenTests {
         gateA.resume(throwing: URLError(.timedOut))
         await loadA.value
 
+        #expect(!f.store.offline)
         #expect(f.model.area == "c")
         #expect(f.model.busy)
         #expect(f.model.error == nil)
-        #expect(published.map(\.area) == ["b"])
+        #expect(f.widgetStore.load(area: "b")?.now?.also.map(\.id) == ["fresh-b"])
 
         gateC.resume(status: 200, data: freshCData)
         await loadC.value
 
         #expect(!f.model.busy)
         #expect(f.model.now?.also.map(\.id) == ["fresh-c"])
-        #expect(published.map(\.area) == ["b", "c"])
+        #expect(f.widgetStore.load(area: "c")?.now?.also.map(\.id) == ["fresh-c"])
     }
 
     @Test func staleSuccessDoesNotClearCurrentLoadsError() async throws {
@@ -628,27 +565,14 @@ struct NowScreenTests {
             return (500, Data(#"{"error":"boom","message":"Area B unavailable"}"#.utf8))
         }
 
-        var published: [NowView] = []
-        let publish: (NowView) -> Void = { published.append($0); f.session.publishNow($0) }
-
-        #expect(f.model.selectArea("a", offlineStore: f.store, navigation: f.navigation))
+        #expect(f.model.selectArea("a", session: f.session, navigation: f.navigation))
         let loadA = Task { @MainActor in
-            await f.model.load(
-                api: f.api,
-                offlineStore: f.store,
-                publishNow: publish,
-                handleError: { f.session.handle($0) }
-            )
+            await f.model.load(session: f.session)
         }
         _ = await gateA.waitUntilArrived()
 
-        #expect(f.model.selectArea("b", offlineStore: f.store, navigation: f.navigation))
-        await f.model.load(
-            api: f.api,
-            offlineStore: f.store,
-            publishNow: publish,
-            handleError: { f.session.handle($0) }
-        )
+        #expect(f.model.selectArea("b", session: f.session, navigation: f.navigation))
+        await f.model.load(session: f.session)
         #expect(f.model.error == "Area B unavailable")
         #expect(f.model.now?.also.map(\.id) == ["cached-b"])
         #expect(!f.model.busy)
@@ -659,8 +583,8 @@ struct NowScreenTests {
         #expect(f.model.area == "b")
         #expect(f.model.error == "Area B unavailable")
         #expect(f.model.now?.also.map(\.id) == ["cached-b"])
-        #expect(published.isEmpty)
-        #expect(WidgetSnapshotStore.shared.load(area: "a") == nil)
+        #expect(f.widgetStore.load(area: "a") == nil)
+        #expect(f.widgetStore.load(area: "b") == nil)
     }
 
     @Test func preservesOfflineFallbackForCachedAndUncachedAreas() async throws {
@@ -677,32 +601,22 @@ struct NowScreenTests {
         }
 
         // Going offline on B falls back to cached B and marks the store offline.
-        #expect(f.model.selectArea("b", offlineStore: f.store, navigation: f.navigation))
-        await f.model.load(
-            api: f.api,
-            offlineStore: f.store,
-            publishNow: { f.session.publishNow($0) },
-            handleError: { f.session.handle($0) }
-        )
+        #expect(f.model.selectArea("b", session: f.session, navigation: f.navigation))
+        await f.model.load(session: f.session)
         #expect(f.store.offline)
         #expect(f.model.now?.also.map(\.id) == ["cached-b"])
         #expect(f.model.error == nil)
 
         // Switching to uncached C while offline stays on B and reports the offline message.
-        #expect(!f.model.selectArea("c", offlineStore: f.store, navigation: f.navigation))
+        #expect(!f.model.selectArea("c", session: f.session, navigation: f.navigation))
         #expect(f.model.area == "b")
         #expect(f.navigation.nowArea == "b")
         #expect(f.model.now?.also.map(\.id) == ["cached-b"])
         #expect(f.model.error == "This area's Now view hasn't been saved yet. Use Tasks to browse saved tasks offline.")
 
         // Switching to cached A while offline succeeds from the saved snapshot.
-        #expect(f.model.selectArea("a", offlineStore: f.store, navigation: f.navigation))
-        await f.model.load(
-            api: f.api,
-            offlineStore: f.store,
-            publishNow: { f.session.publishNow($0) },
-            handleError: { f.session.handle($0) }
-        )
+        #expect(f.model.selectArea("a", session: f.session, navigation: f.navigation))
+        await f.model.load(session: f.session)
         #expect(f.model.area == "a")
         #expect(f.model.now?.also.map(\.id) == ["cached-a"])
         #expect(f.model.error == nil)
@@ -738,23 +652,13 @@ struct NowScreenTests {
             return (200, page1BData)
         }
 
-        #expect(f.model.selectArea("a", offlineStore: f.store, navigation: f.navigation))
-        await f.model.load(
-            api: f.api,
-            offlineStore: f.store,
-            publishNow: { f.session.publishNow($0) },
-            handleError: { f.session.handle($0) }
-        )
+        #expect(f.model.selectArea("a", session: f.session, navigation: f.navigation))
+        await f.model.load(session: f.session)
         #expect(f.model.limit == NowScreen.pageSize)
         #expect(recordedQueries.values.last?.limit == nil)
 
         let loadExpandedA = Task { @MainActor in
-            await f.model.more(
-                api: f.api,
-                offlineStore: f.store,
-                publishNow: { f.session.publishNow($0) },
-                handleError: { f.session.handle($0) }
-            )
+            await f.model.more(session: f.session)
         }
 
         let expandedReq = await gateAExpanded.waitUntilArrived()
@@ -763,14 +667,9 @@ struct NowScreenTests {
         // Keep the shown list intact while reloading expanded pages.
         #expect(f.model.now?.also.map(\.id) == ["a-1"])
 
-        #expect(f.model.selectArea("b", offlineStore: f.store, navigation: f.navigation))
+        #expect(f.model.selectArea("b", session: f.session, navigation: f.navigation))
         #expect(f.model.limit == NowScreen.pageSize)
-        await f.model.load(
-            api: f.api,
-            offlineStore: f.store,
-            publishNow: { f.session.publishNow($0) },
-            handleError: { f.session.handle($0) }
-        )
+        await f.model.load(session: f.session)
         #expect(recordedQueries.values.last?.area == "b")
         #expect(recordedQueries.values.last?.limit == nil)
         #expect(f.model.now?.also.map(\.id) == ["b-1"])
@@ -781,5 +680,6 @@ struct NowScreenTests {
         #expect(f.model.area == "b")
         #expect(f.model.limit == NowScreen.pageSize)
         #expect(f.model.now?.also.map(\.id) == ["b-1"])
+        #expect(f.widgetStore.load(area: "b")?.now?.also.map(\.id) == ["b-1"])
     }
 }
