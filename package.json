@@ -23,7 +23,7 @@
     "test:ios:offline": "node tests/harness/ios-offline.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.1",
+    "@hono/node-server": "^2.2.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "hono": "^4.13.28",
     "jose": "^6.2.12",
