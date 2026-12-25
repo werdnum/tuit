@@ -1,3 +1,4 @@
+import pg from "pg";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type Api, TestServer } from "../harness/server.ts";
 
@@ -143,6 +144,115 @@ describe("merge", () => {
     await alex.post(`/api/tasks/${dup}/reopen`, {});
     expect((await alex.get(`/api/tasks/${dup}`)).task.merged_into).toBeNull();
   });
+
+  const reactivations: [string, string, (id: string, blocker: string) => Promise<unknown>][] = [
+    ["reopen", "open", (id) => alex.post(`/api/tasks/${id}/reopen`, {})],
+    [
+      "a checkpoint to open",
+      "open",
+      (id) => alex.post(`/api/tasks/${id}/checkpoint`, { note: "Not a duplicate", state: "open" }),
+    ],
+    [
+      "a checkpoint to waiting for a reply",
+      "waiting",
+      (id) =>
+        alex.post(`/api/tasks/${id}/checkpoint`, {
+          note: "Asked the vendor",
+          waiting: { kind: "reply", for: "vendor" },
+        }),
+    ],
+    [
+      "a checkpoint to waiting until a date",
+      "waiting",
+      (id) =>
+        alex.post(`/api/tasks/${id}/checkpoint`, {
+          note: "Look again later",
+          waiting: { kind: "until", follow_up: "2026-10-20" },
+        }),
+    ],
+    [
+      "a checkpoint to waiting on a task",
+      "waiting",
+      (id, blocker) =>
+        alex.post(`/api/tasks/${id}/checkpoint`, {
+          note: "Blocked",
+          waiting: { kind: "task", task_id: blocker },
+        }),
+    ],
+    [
+      "a question",
+      "open",
+      (id) =>
+        alex.post(`/api/tasks/${id}/question`, {
+          prompt: "Is this really a duplicate?",
+          options: ["Yes", "No"],
+          to: "alex",
+        }),
+    ],
+  ];
+
+  test.each(reactivations)("%s clears the merge link", async (_how, state, reactivate) => {
+    const a = await add(alex, "Task A", { external_keys: { "alert:a": "fp" } });
+    const b = await add(alex, "Task B");
+    const c = await add(alex, "Task C");
+    await alex.post(`/api/tasks/${a}/merge`, { into: b });
+
+    // While it is still merged, only the same target is accepted.
+    expect((await alex.call("POST", `/api/tasks/${a}/merge`, { into: c })).status).toBe(409);
+    const merged = await alex.get(`/api/tasks/${a}`);
+    await alex.post(`/api/tasks/${a}/merge`, { into: b });
+    expect((await alex.get(`/api/tasks/${a}`)).task.revision).toBe(merged.task.revision);
+
+    await reactivate(a, c);
+    const back = await alex.get(`/api/tasks/${a}`);
+    expect(back.task).toMatchObject({
+      state,
+      merged_into: null,
+      closed_at: null,
+      close_reason: "",
+      external_keys: { "alert:a": "fp" },
+      revision: merged.task.revision + 1,
+    });
+    expect(back.merged_into_task).toBeNull();
+    expect(back.activity.slice(0, merged.activity.length)).toEqual(merged.activity);
+    expect(back.activity.at(-1).data.state).toEqual({ from: "expired", to: state });
+    // The old target keeps the keys it took over, but no longer lists A.
+    const oldTarget = await alex.get(`/api/tasks/${b}`);
+    expect(oldTarget.merged_from).toEqual([]);
+    expect(oldTarget.task.external_keys).toEqual({ "alert:a": "fp" });
+
+    await alex.post(`/api/tasks/${a}/merge`, { into: c });
+    expect((await alex.get(`/api/tasks/${a}`)).task).toMatchObject({
+      state: "expired",
+      merged_into: c,
+    });
+    expect((await alex.get(`/api/tasks/${c}`)).task.external_keys).toEqual({ "alert:a": "fp" });
+  });
+
+  test.each(["open", "waiting"])(
+    "a task already left %s with a stale merge link can be merged elsewhere",
+    async (state) => {
+      const a = await add(alex, "Task A");
+      const b = await add(alex, "Task B");
+      const c = await add(alex, "Task C");
+      if (state === "waiting") {
+        await alex.post(`/api/tasks/${a}/checkpoint`, {
+          note: "Asked the vendor",
+          waiting: { kind: "reply", for: "vendor" },
+        });
+      }
+      const db = new pg.Client({ connectionString: server.dbUrl });
+      await db.connect();
+      await db.query("UPDATE tasks SET merged_into = $2 WHERE id = $1", [a, b]);
+      await db.end();
+
+      expect((await alex.get(`/api/tasks/${a}`)).task.merged_into).toBeNull();
+      expect((await alex.get(`/api/tasks/${b}`)).merged_from).toEqual([]);
+
+      await alex.post(`/api/tasks/${a}/merge`, { into: c });
+      expect((await alex.get(`/api/tasks/${a}`)).task.merged_into).toBe(c);
+    },
+  );
 
   test("re-points tasks waiting on the merged source to the target", async () => {
     const canonical = await add(alex, "Canonical incident");

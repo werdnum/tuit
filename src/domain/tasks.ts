@@ -216,6 +216,8 @@ function taskColumns(t: Task): unknown[] {
 }
 
 export async function writeTask(c: Queryable, t: Task): Promise<void> {
+  // Every way of bringing a task back passes through here, so none can keep an old merge link.
+  if (!CLOSED_STATES.includes(t.state)) t.merged_into = null;
   const sets = TASK_COLUMNS.map((col, i) => `${col} = $${i + 2}`).join(", ");
   await c.query(`UPDATE tasks SET ${sets} WHERE id = $1`, [t.id, ...taskColumns(t)]);
 }
@@ -1561,7 +1563,6 @@ export class TaskService {
       t.waiting = null;
       t.closed_at = null;
       t.close_reason = "";
-      t.merged_into = null;
       this.bump(t, now);
       await writeTask(c, t);
       await addActivity(c, p, t.id, "state_change", "Reopened", now, {
@@ -1878,7 +1879,7 @@ export class TaskService {
     await this.beforeAccess();
     const r = await this.db.query<TaskRef>(
       `SELECT id, title, state FROM tasks t
-       WHERE merged_into = $1 AND ${visibleSql("t", 2)}
+       WHERE merged_into = $1 AND state NOT IN ('open', 'waiting') AND ${visibleSql("t", 2)}
        ORDER BY closed_at, seq`,
       [id, p.userId],
     );
