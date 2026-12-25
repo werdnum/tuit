@@ -1,61 +1,149 @@
 import SwiftUI
 
+@Observable
+final class NowScreenModel {
+    var now: NowView?
+    var area: String?
+    var error: String?
+    var busy = false
+    /// How many of "everything else" to ask for; grows a page at a time.
+    var limit = NowScreen.pageSize
+    private var loadGeneration = 0
+
+    @discardableResult
+    func selectArea(
+        _ selected: String?,
+        session: Session,
+        navigation: AppNavigation? = nil
+    ) -> Bool {
+        if session.offlineStore?.offline == true,
+           session.offlineStore?.cached("/now", query: selected.map { ["area": $0] } ?? [:]) == nil {
+            error = "This area's Now view hasn't been saved yet. Use Tasks to browse saved tasks offline."
+            if let navigation, navigation.nowArea != area {
+                navigation.nowArea = area
+            }
+            return false
+        }
+        guard area != selected || navigation?.nowArea != selected else {
+            return false
+        }
+        area = selected
+        if let navigation, navigation.nowArea != selected {
+            navigation.nowArea = selected
+        }
+        limit = NowScreen.pageSize
+        return true
+    }
+
+    func load(session: Session) async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        guard let api = session.api else {
+            busy = false
+            return
+        }
+        let store = session.offlineStore
+        let firstPage = area.map { ["area": $0] } ?? [:]
+        // Offline, only the first page is saved; asking for more would miss it.
+        let expanded = limit != NowScreen.pageSize && store?.offline != true
+        // A saved first page would collapse an expanded list while it reloads, so keep what's shown.
+        if !expanded, let data = store?.cached("/now", query: firstPage) {
+            now = try? API.decoder.decode(NowView.self, from: data)
+        } else if now?.area != area {
+            now = nil
+        }
+        busy = true
+        defer {
+            if generation == loadGeneration {
+                busy = false
+            }
+        }
+        do {
+            var query = firstPage
+            if expanded { query["limit"] = String(limit) }
+            let loaded: NowView = try await api.get("/now", query: query)
+            guard generation == loadGeneration else { return }
+            now = loaded
+            session.publishNow(loaded)
+            error = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            guard generation == loadGeneration else { return }
+            self.error = session.handle(error)
+        }
+    }
+
+    func more(session: Session) async {
+        limit += NowScreen.pageSize
+        await load(session: session)
+    }
+
+    func appear(session: Session, navigation: AppNavigation) async {
+        var rejectedLinkedArea = false
+        if let linkedArea = navigation.nowArea, area != linkedArea {
+            rejectedLinkedArea = !selectArea(linkedArea, session: session, navigation: navigation)
+        }
+        if rejectedLinkedArea {
+            let fallbackError = error
+            if now == nil {
+                await load(session: session)
+                if error == nil { error = fallbackError }
+            }
+            return
+        }
+        await load(session: session)
+    }
+}
+
 /// Today's short list, anything urgent, what's new since the list was made, and then everything
 /// else, 50 at a time. Finishing an item leaves it ticked in place; nothing slides in to replace it.
 struct NowScreen: View {
     @Environment(Session.self) private var session
     @Environment(AppNavigation.self) private var navigation
-    @State private var now: NowView?
-    @State private var area: String?
-    @State private var error: String?
-    @State private var busy = false
-    /// How many of "everything else" to ask for; grows a page at a time.
-    @State private var limit = NowScreen.pageSize
+    @State private var model = NowScreenModel()
 
     static let pageSize = 50
 
+    private var areaBinding: Binding<String?> {
+        Binding(
+            get: { model.area },
+            set: { selected in
+                if model.selectArea(selected, session: session, navigation: navigation) {
+                    Task { await load() }
+                }
+            }
+        )
+    }
+
     var body: some View {
+        @Bindable var model = model
         List {
             Section {
-                CaptureField(area: area) { await load() }
+                CaptureField(area: model.area) { await load() }
             }
-            if let now {
+            if let now = model.now {
                 content(now)
-            } else if busy {
+            } else if model.busy {
                 HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(area.map { "Now · \(areaDisplayName($0))" } ?? "Now")
+        .navigationTitle(model.area.map { "Now · \(areaDisplayName($0))" } ?? "Now")
         .toolbar { toolbar }
         .safeAreaInset(edge: .top) { OfflineBanner() }
         .refreshable { await load() }
-        .errorBanner($error)
+        .errorBanner($model.error)
         .task {
-            if let linkedArea = navigation.nowArea, area != linkedArea {
-                area = linkedArea
-            }
-            await load()
+            await model.appear(session: session, navigation: navigation)
         }
         .onChange(of: navigation.nowArea) { _, linkedArea in
-            if area != linkedArea {
-                area = linkedArea
+            guard model.area != linkedArea else { return }
+            if model.selectArea(linkedArea, session: session, navigation: navigation) {
+                Task { await load() }
             }
         }
         .onChange(of: session.changeTick) { Task { await load() } }
-        .onChange(of: area) { previous, selected in
-            if session.offlineStore?.offline == true,
-               session.offlineStore?.cached("/now", query: selected.map { ["area": $0] } ?? [:]) == nil {
-                error = "This area's Now view hasn't been saved yet. Use Tasks to browse saved tasks offline."
-                area = previous
-                return
-            }
-            if navigation.nowArea != selected {
-                navigation.nowArea = selected
-            }
-            limit = Self.pageSize
-            Task { await load() }
-        }
         .navigationDestination(for: String.self) { id in TaskDetailScreen(taskId: id) }
     }
 
@@ -69,10 +157,10 @@ struct NowScreen: View {
                 .font(.callout)
             }
         }
-        if !now.areas.isEmpty || area != nil {
+        if !now.areas.isEmpty || model.area != nil {
             let hidden = Set((now.hiddenByDefault ?? []) + (now.areaHidden == true ? [now.area].compactMap { $0 } : []))
             Section {
-                AreaChips(areas: now.areas, hiddenAreas: hidden, selected: $area)
+                AreaChips(areas: now.areas, hiddenAreas: hidden, selected: areaBinding)
             }
             .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
             .listRowBackground(Color.clear)
@@ -255,7 +343,7 @@ struct NowScreen: View {
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                if now?.enoughUntil == nil {
+                if model.now?.enoughUntil == nil {
                     Button { Task { await enough(true) } } label: {
                         Label("Enough for now", systemImage: "cup.and.saucer")
                     }
@@ -264,8 +352,8 @@ struct NowScreen: View {
                         Label("Back to my list", systemImage: "list.bullet")
                     }
                 }
-                if let currentArea = now?.area, currentArea != "none" {
-                    let isHidden = now?.areaHidden == true
+                if let currentArea = model.now?.area, currentArea != "none" {
+                    let isHidden = model.now?.areaHidden == true
                     Button {
                         Task { await setAreaHidden(currentArea, hidden: !isHidden) }
                     } label: {
@@ -283,28 +371,7 @@ struct NowScreen: View {
     }
 
     private func load() async {
-        guard let api = session.api else { return }
-        let firstPage = area.map { ["area": $0] } ?? [:]
-        // Offline, only the first page is saved; asking for more would miss it.
-        let expanded = limit != Self.pageSize && session.offlineStore?.offline != true
-        // A saved first page would collapse an expanded list while it reloads, so keep what's shown.
-        if !expanded, let data = session.offlineStore?.cached("/now", query: firstPage) {
-            now = try? API.decoder.decode(NowView.self, from: data)
-        } else if now?.area != area {
-            now = nil
-        }
-        busy = true
-        defer { busy = false }
-        do {
-            var query = firstPage
-            if expanded { query["limit"] = String(limit) }
-            let loaded: NowView = try await api.get("/now", query: query)
-            now = loaded
-            session.publishNow(loaded)
-            error = nil
-        } catch {
-            self.error = session.handle(error)
-        }
+        await model.load(session: session)
     }
 
     private func act(_ item: QueueItem, _ fn: (API) async throws -> Void) async {
@@ -312,9 +379,9 @@ struct NowScreen: View {
         do {
             try await fn(api)
         } catch APIError.queued {
-            error = nil
+            model.error = nil
         } catch {
-            self.error = session.handle(error)
+            model.error = session.handle(error)
         }
         await load()
     }
@@ -323,7 +390,7 @@ struct NowScreen: View {
         guard let api = session.api else { return }
         do {
             let _: NowView = try await api.post("/now/enough", EnoughBody(on: on))
-        } catch { self.error = session.handle(error) }
+        } catch { model.error = session.handle(error) }
         await load()
     }
 
@@ -336,13 +403,12 @@ struct NowScreen: View {
             )
             try? session.offlineStore?.recordAreaSetting(reply.area)
             session.bumpChangeTick()
-        } catch { self.error = session.handle(error) }
+        } catch { model.error = session.handle(error) }
         await load()
     }
 
     private func more() async {
-        limit += Self.pageSize
-        await load()
+        await model.more(session: session)
     }
 }
 
@@ -517,23 +583,56 @@ struct CaptureField: View {
         }
     }
 
-    private func add() async {
-        var title = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, let api = session.api else { return }
-        if let area, !namesArea(title) { title += " #\(area)" }
-        sending = true
-        defer { sending = false }
+    static func resolvedTitle(for raw: String, area: String?) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let area, area != "none", !namesArea(trimmed) {
+            return "\(trimmed) #\(area)"
+        }
+        return trimmed
+    }
+
+    @discardableResult
+    static func submit(
+        rawText: String,
+        area: String?,
+        session: Session,
+        onAccepted: () -> Void = {},
+        onAdded: () async -> Void = {}
+    ) async -> (sent: Bool, error: String?) {
+        guard let title = resolvedTitle(for: rawText, area: area), let api = session.api else {
+            return (false, nil)
+        }
         do {
             let _: TaskView = try await api.post("/tasks", CaptureBody(title: title))
-            text = ""
-            error = nil
+            onAccepted()
             await onAdded()
+            return (true, nil)
         } catch APIError.queued {
-            text = ""
-            error = nil
+            onAccepted()
             await onAdded()
+            return (true, nil)
         } catch {
-            self.error = session.handle(error)
+            return (false, session.handle(error))
+        }
+    }
+
+    private func add() async {
+        guard Self.resolvedTitle(for: text, area: area) != nil, session.api != nil else { return }
+        sending = true
+        defer { sending = false }
+        let outcome = await Self.submit(
+            rawText: text,
+            area: area,
+            session: session,
+            onAccepted: {
+                text = ""
+                error = nil
+            },
+            onAdded: onAdded
+        )
+        if let err = outcome.error {
+            error = err
         }
     }
 }

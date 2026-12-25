@@ -33,30 +33,36 @@ final class Session {
     private let storageDirectory: URL
     private let userDefaults: UserDefaults
     private let urlSession: URLSession
+    private let widgetSnapshotStore: WidgetSnapshotStore
+    private let usesSharedState: Bool
 
     init(
         storageDirectory: URL = OfflineStore.defaultDirectory,
         userDefaults: UserDefaults = .standard,
-        urlSession: URLSession = .shared
+        urlSession: URLSession = .shared,
+        widgetSnapshotStore: WidgetSnapshotStore = .shared,
+        initialCredentials: Credentials? = nil
     ) {
         self.storageDirectory = storageDirectory
         self.userDefaults = userDefaults
         self.urlSession = urlSession
+        self.widgetSnapshotStore = widgetSnapshotStore
+        self.usesSharedState = initialCredentials == nil
         serverURL = userDefaults.string(forKey: Self.serverKey) ?? Self.defaultServer
-        credentials = Credentials.stored()
+        credentials = initialCredentials ?? Credentials.stored()
         #if DEBUG
         // For simulator runs and screenshots: `simctl launch` with TUIT_SERVER and TUIT_TOKEN.
         let env = ProcessInfo.processInfo.environment
-        if let server = env["TUIT_SERVER"], let debugToken = env["TUIT_TOKEN"] {
+        if initialCredentials == nil, let server = env["TUIT_SERVER"], let debugToken = env["TUIT_TOKEN"] {
             serverURL = server
             credentials = .debug(debugToken)
         }
-        if env["TUIT_RESET_OFFLINE"] == "1" {
+        if initialCredentials == nil, env["TUIT_RESET_OFFLINE"] == "1" {
             OfflineStore.resetAll(in: storageDirectory)
         }
         #endif
         if let credentials {
-            TuitGroup.savedServerURL = serverURL
+            if usesSharedState { TuitGroup.savedServerURL = serverURL }
             offlineStore = OfflineStore.open(server: serverURL, identity: credentials.offlineIdentity, in: storageDirectory)
         } else {
             OfflineStore.rescueOrphanedStores(in: storageDirectory)
@@ -271,15 +277,22 @@ final class Session {
         }
         offlineStore?.clear(deleteFile: preservedOK)
         offlineStore = nil
-        Credentials.clear()
+        if usesSharedState {
+            Credentials.clear()
+            TuitGroup.savedServerURL = nil
+        }
         credentials = nil
         me = nil
-        TuitGroup.savedServerURL = nil
-        WatchSync.shared.publishSignedOut()
+        WatchSync.shared.publishSignedOut(snapshotStore: widgetSnapshotStore, clearPages: usesSharedState)
     }
 
     func publishNow(_ now: NowView) {
-        WatchSync.shared.publish(now: now, serverURL: serverURL, timezone: me?.timezone)
+        WatchSync.shared.publish(
+            now: now,
+            serverURL: serverURL,
+            timezone: me?.timezone,
+            snapshotStore: widgetSnapshotStore
+        )
     }
 
     func bumpChangeTick() {

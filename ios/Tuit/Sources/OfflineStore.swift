@@ -73,6 +73,7 @@ final class OfflineStore {
 
     func takeResponse(_ id: String) -> Data? { responses.removeValue(forKey: id) }
     private(set) var offline = false
+    private(set) var reachabilityGeneration: UInt64 = 0
     private(set) var syncing = false
     private(set) var storageError: String?
     /// Counts answers from the server about saved changes, so screens know to reload.
@@ -799,7 +800,10 @@ final class OfflineStore {
         try commit(next)
     }
 
-    func setOffline(_ value: Bool) { offline = value }
+    func setOffline(_ value: Bool) {
+        offline = value
+        if !value { reachabilityGeneration &+= 1 }
+    }
 }
 
 // MARK: Laying waiting changes over what the server said
