@@ -114,6 +114,7 @@ final class TaskDetailScreenModel {
     }
 
     private func clearTaskPresentation() {
+        loadGeneration += 1
         view = nil
         sheet = nil
         confirmClose = nil

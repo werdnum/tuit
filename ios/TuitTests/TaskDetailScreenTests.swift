@@ -470,4 +470,40 @@ struct TaskDetailScreenTests {
         #expect(f.model.unavailable == .accessDenied("Access withdrawn"))
         #expect(f.model.error == "Access withdrawn")
     }
+
+    @Test func inFlightLoadDoesNotRepopulateAfterMutation403() async throws {
+        let f = makeFixture()
+        defer { f.cleanup() }
+
+        let taskData = try sampleTaskViewData(id: "t-mut-race", title: "Mutation race task")
+        try f.store.save(taskData, path: "/tasks/t-mut-race")
+
+        let getGate = DetailHeldRequestGate()
+        TaskDetailTransport.setHandler { req in
+            if req.httpMethod == "POST" {
+                return (403, Data(#"{"error":"forbidden","message":"Access withdrawn"}"#.utf8))
+            }
+            return try await getGate.handle(req)
+        }
+
+        let loadTask = Task { @MainActor in
+            await f.model.load(taskId: "t-mut-race", session: f.session)
+        }
+        _ = await getGate.waitUntilArrived()
+        #expect(f.model.view?.task.title == "Mutation race task")
+
+        await f.model.mutate(taskId: "t-mut-race", session: f.session) { api, task in
+            try await api.post("/tasks/\(task.id)/complete", CompleteBody(expectedRevision: task.revision))
+        }
+        #expect(f.model.view == nil)
+        #expect(f.model.unavailable == .accessDenied("Access withdrawn"))
+
+        // Stale GET response from before the 403 mutation must not repopulate the screen.
+        getGate.resume(status: 200, data: taskData)
+        await loadTask.value
+
+        #expect(f.model.view == nil)
+        #expect(f.model.unavailable == .accessDenied("Access withdrawn"))
+        #expect(f.model.error == "Access withdrawn")
+    }
 }
