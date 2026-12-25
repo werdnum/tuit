@@ -208,4 +208,72 @@ nonisolated final class OfflineUITests: XCTestCase {
         app.terminate()
         _ = try? await request("POST", "/api/tasks/\(parentId)/complete", body: ["open_parts": "done"])
     }
+
+    @MainActor func testAccessWithdrawalHidesCachedTaskDetailWhileOfflineReadsStillWork() async throws {
+        continueAfterFailure = false
+        guard let (data, _) = try? await URLSession.shared.data(from: URL(string: "http://localhost:18089/config")!) else {
+            throw XCTSkip("Run npm run test:ios:offline for the real-backend UI test")
+        }
+        let config = try JSONDecoder().decode(Config.self, from: data)
+        func mode(_ value: String) async throws {
+            _ = try await URLSession.shared.data(from: URL(string: config.base + "/mode/" + value)!)
+        }
+        try await mode("online")
+
+        let app = XCUIApplication()
+        app.launchEnvironment = [
+            "TUIT_SERVER": config.base,
+            "TUIT_TOKEN": config.token,
+            "TUIT_RESET_OFFLINE": "1",
+            "TUIT_OPEN": config.taskID,
+        ]
+        app.launch()
+
+        // Cached task shows detail, history, and mutation controls.
+        XCTAssertTrue(app.staticTexts["Offline fixture task"].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["A saved brief for a flight"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["task-done-button"].exists)
+        XCTAssertTrue(app.buttons["task-edit-button"].exists)
+        if !app.staticTexts["History"].exists { app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["History"].waitForExistence(timeout: 10))
+        app.terminate()
+
+        // Genuine network outage preserves cached detail, history, and mutation controls.
+        try await mode("offline")
+        app.launchEnvironment["TUIT_RESET_OFFLINE"] = nil
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Offline fixture task"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Offline · showing saved data"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["A saved brief for a flight"].exists)
+        XCTAssertTrue(app.buttons["task-done-button"].exists)
+        XCTAssertTrue(app.buttons["task-edit-button"].exists)
+        if !app.staticTexts["History"].exists { app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["History"].waitForExistence(timeout: 10))
+        app.terminate()
+
+        // Authoritative 404 withdraws access: cached detail, history, and controls are removed.
+        try await mode("hide-tasks")
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Task unavailable"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["A saved brief for a flight"].exists)
+        XCTAssertFalse(app.staticTexts["History"].exists)
+        XCTAssertFalse(app.buttons["task-done-button"].exists)
+        XCTAssertFalse(app.buttons["task-edit-button"].exists)
+        app.terminate()
+
+        // Re-cache online, then return an authoritative 403 on live reload while the screen is open.
+        try await mode("online")
+        app.launch()
+        XCTAssertTrue(app.staticTexts["A saved brief for a flight"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["task-done-button"].exists)
+        try await mode("forbid-tasks")
+        app.swipeDown()
+        XCTAssertTrue(app.staticTexts["Task unavailable"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["A saved brief for a flight"].exists)
+        XCTAssertFalse(app.staticTexts["History"].exists)
+        XCTAssertFalse(app.buttons["task-done-button"].exists)
+        XCTAssertFalse(app.buttons["task-edit-button"].exists)
+        app.terminate()
+        try await mode("online")
+    }
 }

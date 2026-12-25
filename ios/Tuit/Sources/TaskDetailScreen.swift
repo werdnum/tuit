@@ -1,5 +1,126 @@
 import SwiftUI
 
+/// View-state controller for `TaskDetailScreen`: shows a saved snapshot while loading,
+/// clears all cached detail/history/controls if the server withdraws access (403/404), and
+/// preserves cached reads across temporary network outages.
+@Observable
+final class TaskDetailScreenModel {
+    enum Unavailable: Equatable {
+        case accessDenied(String)
+        case notSaved(String)
+        case serverError(String)
+    }
+
+    var view: TaskView?
+    var error: String?
+    var unavailable: Unavailable?
+    var sheet: TaskDetailScreen.Sheet?
+    var confirmClose: String?
+    var confirmDone = false
+    private var activeTaskId: String?
+    private var loadGeneration = 0
+
+    func load(taskId: String, session: Session) async {
+        // The id a capture was opened with here gives way to the server's once it syncs.
+        let sameCapture = view?.task.id == taskId || view?.task.id == session.offlineStore?.resolve(id: taskId)
+        if activeTaskId != taskId && !(activeTaskId == nil && sameCapture) {
+            clearTaskPresentation()
+            error = nil
+            unavailable = nil
+            activeTaskId = taskId
+        } else if let shown = view?.task.id, shown != taskId, shown != session.offlineStore?.resolve(id: taskId) {
+            clearTaskPresentation()
+            error = nil
+            unavailable = nil
+        }
+        activeTaskId = taskId
+        loadGeneration += 1
+        let generation = loadGeneration
+        guard let api = session.api else {
+            if !session.isSignedIn { clearTaskPresentation() }
+            return
+        }
+        if let data = session.offlineStore?.cached("/tasks/\(taskId)") {
+            view = try? API.decoder.decode(TaskView.self, from: data)
+        }
+        do {
+            let loaded: TaskView = try await api.get("/tasks/\(taskId)")
+            guard generation == loadGeneration, activeTaskId == taskId else { return }
+            view = loaded
+            error = nil
+            unavailable = nil
+        } catch is CancellationError {
+            return
+        } catch let err {
+            guard generation == loadGeneration, activeTaskId == taskId else { return }
+            let message = session.handle(err)
+            switch err {
+            case APIError.forbidden, APIError.notFound, APIError.unauthenticated:
+                clearTaskPresentation()
+                unavailable = .accessDenied(message)
+            case APIError.transport:
+                if view == nil { unavailable = .notSaved(message) }
+            default:
+                if view == nil { unavailable = .serverError(message) }
+            }
+            self.error = message
+        }
+    }
+
+    func mutate(
+        taskId: String,
+        session: Session,
+        _ fn: (API, TaskItem) async throws -> TaskView
+    ) async {
+        guard let api = session.api, let task = view?.task else { return }
+        do {
+            _ = try await fn(api, task)
+            error = nil
+        } catch APIError.queued, APIError.needsChoice {
+            error = nil
+        } catch let err {
+            guard handleMutationError(err, session: session) else { return }
+        }
+        await load(taskId: taskId, session: session)
+    }
+
+    func completePart(_ part: TaskItem, taskId: String, session: Session) async {
+        guard let api = session.api else { return }
+        do {
+            let _: TaskView = try await api.post(
+                "/tasks/\(part.id)/complete",
+                CompleteBody(expectedRevision: part.revision)
+            )
+            error = nil
+        } catch APIError.queued {
+            error = nil
+        } catch let err {
+            guard handleMutationError(err, session: session) else { return }
+        }
+        await load(taskId: taskId, session: session)
+    }
+
+    private func handleMutationError(_ err: Error, session: Session) -> Bool {
+        let message = session.handle(err)
+        self.error = message
+        switch err {
+        case APIError.forbidden, APIError.unauthenticated:
+            clearTaskPresentation()
+            unavailable = .accessDenied(message)
+            return false
+        default:
+            return true
+        }
+    }
+
+    private func clearTaskPresentation() {
+        view = nil
+        sheet = nil
+        confirmClose = nil
+        confirmDone = false
+    }
+}
+
 /// One task: the outcome, where things stand, whose turn it is, and its history. Every
 /// change sends the revision it was shown at, so a concurrent edit surfaces as a conflict
 /// instead of being overwritten.
@@ -8,11 +129,7 @@ struct TaskDetailScreen: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.openURL) private var openURL
     let taskId: String
-    @State private var view: TaskView?
-    @State private var error: String?
-    @State private var sheet: Sheet?
-    @State private var confirmClose: String?
-    @State private var confirmDone = false
+    @State private var model = TaskDetailScreenModel()
 
     enum Sheet: String, Identifiable {
         case note, handOff, askQuestion, answerOther, waiting, complete, edit, attach, addPart
@@ -20,23 +137,26 @@ struct TaskDetailScreen: View {
     }
 
     var body: some View {
+        @Bindable var model = model
         Group {
-            if let view {
+            if let view = model.view {
                 content(view)
-            } else if let error {
+            } else if let unavailable = model.unavailable {
+                unavailableView(unavailable)
+            } else if let error = model.error {
                 ContentUnavailableView("Not saved on this phone", systemImage: "wifi.slash", description: Text(error))
             } else {
                 ProgressView()
             }
         }
-        .navigationTitle(view?.task.title ?? "")
+        .navigationTitle(model.view?.task.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top) { OfflineBanner() }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if let task = view?.task {
+                if let task = model.view?.task {
                     if !task.isClosed {
-                        Button { sheet = .edit } label: {
+                        Button { model.sheet = .edit } label: {
                             Label("Edit", systemImage: "pencil")
                         }
                         .accessibilityIdentifier("task-edit-button")
@@ -45,24 +165,27 @@ struct TaskDetailScreen: View {
                 }
             }
         }
-        .errorBanner($error)
+        .errorBanner(Binding(
+            get: { model.view == nil ? nil : model.error },
+            set: { model.error = $0 }
+        ))
         .task(id: taskId) { await load() }
         .refreshable { await load() }
         .onChange(of: session.changeTick) { Task { await load() } }
-        .sheet(item: $sheet) { which in
-            if let task = view?.task {
+        .sheet(item: $model.sheet) { which in
+            if let task = model.view?.task {
                 NavigationStack { sheetView(which, task) }
                     .presentationDetents(which == .edit ? [.large] : [.medium, .large])
             }
         }
         .confirmationDialog(
-            confirmClose == "expired" ? "No longer relevant?" : "Shelve it?",
-            isPresented: Binding(get: { confirmClose != nil }, set: { if !$0 { confirmClose = nil } }),
+            model.confirmClose == "expired" ? "No longer relevant?" : "Shelve it?",
+            isPresented: Binding(get: { model.confirmClose != nil }, set: { if !$0 { model.confirmClose = nil } }),
             titleVisibility: .visible
         ) {
-            if let state = confirmClose {
+            if let state = model.confirmClose {
                 let verb = state == "expired" ? "No longer relevant" : "Shelve"
-                if (view?.task.openPartCount ?? 0) > 0 {
+                if (model.view?.task.openPartCount ?? 0) > 0 {
                     Button("\(verb), parts too") { close(state, parts: "expire") }
                     Button("\(verb), keep parts as tasks") { close(state, parts: "detach") }
                 } else {
@@ -70,18 +193,32 @@ struct TaskDetailScreen: View {
                 }
             }
         } message: {
-            Text(confirmClose == "expired"
+            Text(model.confirmClose == "expired"
                  ? "It closes without being done. Its notes are kept and you can still find it."
                  : "It goes cold but stays searchable. Reopen it any time.")
         }
         .confirmationDialog(
-            "Its \(partsText(view?.task.openPartCount ?? 0))",
-            isPresented: $confirmDone,
+            "Its \(partsText(model.view?.task.openPartCount ?? 0))",
+            isPresented: $model.confirmDone,
             titleVisibility: .visible
         ) {
             Button("Done too") { complete(parts: "done") }
             Button("Keep as separate tasks") { complete(parts: "detach") }
             Button("No longer relevant") { complete(parts: "expire") }
+        }
+    }
+
+    @ViewBuilder
+    private func unavailableView(_ unavailable: TaskDetailScreenModel.Unavailable) -> some View {
+        switch unavailable {
+        case .accessDenied(let message):
+            ContentUnavailableView("Task unavailable", systemImage: "lock.slash", description: Text(message))
+                .accessibilityIdentifier("task-unavailable-view")
+        case .notSaved(let message):
+            ContentUnavailableView("Not saved on this phone", systemImage: "wifi.slash", description: Text(message))
+                .accessibilityIdentifier("task-not-saved-view")
+        case .serverError(let message):
+            ContentUnavailableView("Couldn't load task", systemImage: "exclamationmark.triangle", description: Text(message))
         }
     }
 
@@ -178,7 +315,7 @@ struct TaskDetailScreen: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    Button { sheet = .answerOther } label: {
+                    Button { model.sheet = .answerOther } label: {
                         Label("Other answer or add a note…", systemImage: "text.bubble")
                     }
                     .foregroundStyle(.secondary)
@@ -232,7 +369,7 @@ struct TaskDetailScreen: View {
                         }
                     }
                     if !t.isClosed {
-                        Button { sheet = .attach } label: { Label("Attach a link", systemImage: "link.badge.plus") }
+                        Button { model.sheet = .attach } label: { Label("Attach a link", systemImage: "link.badge.plus") }
                     }
                 }
             }
@@ -281,7 +418,7 @@ struct TaskDetailScreen: View {
                     }
                 }
                 if !t.isClosed {
-                    Button { sheet = .addPart } label: {
+                    Button { model.sheet = .addPart } label: {
                         Label("Add a part", systemImage: "plus.circle")
                     }
                     .accessibilityIdentifier("task-add-part-button")
@@ -291,19 +428,7 @@ struct TaskDetailScreen: View {
     }
 
     private func completePart(_ part: TaskItem) async {
-        guard let api = session.api else { return }
-        do {
-            let _: TaskView = try await api.post(
-                "/tasks/\(part.id)/complete",
-                CompleteBody(expectedRevision: part.revision)
-            )
-            error = nil
-        } catch APIError.queued {
-            error = nil
-        } catch {
-            self.error = session.handle(error)
-        }
-        await load()
+        await model.completePart(part, taskId: taskId, session: session)
     }
 
     @ViewBuilder
@@ -368,7 +493,7 @@ struct TaskDetailScreen: View {
         } else {
             Section {
                 Button {
-                    if t.openPartCount > 0 { confirmDone = true } else { complete(parts: nil) }
+                    if t.openPartCount > 0 { model.confirmDone = true } else { complete(parts: nil) }
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill")
@@ -386,7 +511,7 @@ struct TaskDetailScreen: View {
             }
 
             Section {
-                Button { sheet = .complete } label: {
+                Button { model.sheet = .complete } label: {
                     ActionRowLabel(
                         title: t.recurrence == nil ? "Done earlier…" : "Did it earlier…",
                         subtitle: "Log a past completion date",
@@ -410,7 +535,7 @@ struct TaskDetailScreen: View {
             .listSectionSpacing(.compact)
 
             Section("Progress") {
-                Button { sheet = .note } label: {
+                Button { model.sheet = .note } label: {
                     ActionRowLabel(
                         title: "Add a note",
                         subtitle: "Record progress or context",
@@ -418,7 +543,7 @@ struct TaskDetailScreen: View {
                         tint: .accentColor
                     )
                 }
-                Button { sheet = .handOff } label: {
+                Button { model.sheet = .handOff } label: {
                     ActionRowLabel(
                         title: "Hand off…",
                         subtitle: "Pass the next step to someone else",
@@ -426,7 +551,7 @@ struct TaskDetailScreen: View {
                         tint: .blue
                     )
                 }
-                Button { sheet = .askQuestion } label: {
+                Button { model.sheet = .askQuestion } label: {
                     ActionRowLabel(
                         title: "Ask a question…",
                         subtitle: "Hand over a choice that returns on answer",
@@ -435,7 +560,7 @@ struct TaskDetailScreen: View {
                     )
                 }
                 if t.parentId == nil, t.recurrence == nil, (v.parts ?? []).isEmpty, t.openPartCount == 0 {
-                    Button { sheet = .addPart } label: {
+                    Button { model.sheet = .addPart } label: {
                         ActionRowLabel(
                             title: "Break into parts…",
                             subtitle: "Split into subtasks that show up on their own",
@@ -457,7 +582,7 @@ struct TaskDetailScreen: View {
                         )
                     }
                 } else {
-                    Button { sheet = .waiting } label: {
+                    Button { model.sheet = .waiting } label: {
                         ActionRowLabel(
                             title: "Waiting for…",
                             subtitle: "Pause until a reply or date",
@@ -487,7 +612,7 @@ struct TaskDetailScreen: View {
             }
 
             Section("Close without doing") {
-                Button { confirmClose = "shelved" } label: {
+                Button { model.confirmClose = "shelved" } label: {
                     ActionRowLabel(
                         title: "Shelve",
                         subtitle: "Pause for now — stays searchable",
@@ -495,7 +620,7 @@ struct TaskDetailScreen: View {
                         tint: Color(uiColor: .secondaryLabel)
                     )
                 }
-                Button { confirmClose = "expired" } label: {
+                Button { model.confirmClose = "expired" } label: {
                     ActionRowLabel(
                         title: "No longer relevant",
                         subtitle: "Close without finishing",
@@ -559,36 +684,11 @@ struct TaskDetailScreen: View {
     }
 
     private func load() async {
-        guard let api = session.api else { return }
-        // The id a capture was opened with here gives way to the server's once it syncs.
-        if let shown = view?.task.id, shown != taskId, shown != session.offlineStore?.resolve(id: taskId) {
-            view = nil
-            error = nil
-        }
-        if let data = session.offlineStore?.cached("/tasks/\(taskId)") {
-            view = try? API.decoder.decode(TaskView.self, from: data)
-        }
-        do {
-            view = try await api.get("/tasks/\(taskId)")
-            error = nil
-        } catch {
-            self.error = session.handle(error)
-        }
+        await model.load(taskId: taskId, session: session)
     }
 
     private func mutate(_ fn: (API, TaskItem) async throws -> TaskView) async {
-        guard let api = session.api, let task = view?.task else { return }
-        do {
-            _ = try await fn(api, task)
-            error = nil
-        } catch APIError.queued {
-            error = nil
-        } catch APIError.needsChoice {
-            error = nil // The choice is at the top of this screen.
-        } catch {
-            self.error = session.handle(error)
-        }
-        await load()
+        await model.mutate(taskId: taskId, session: session, fn)
     }
 }
 

@@ -52,8 +52,13 @@ private struct SheetForm<Content: View>: View {
             dismiss()
         } catch {
             self.error = session.handle(error)
-            // A conflict means the task moved on; show the new state behind the sheet.
-            if case APIError.conflict = error { await done() }
+            // A conflict or withdrawn access means the screen behind the sheet must refresh/clear.
+            switch error {
+            case APIError.conflict, APIError.forbidden, APIError.notFound:
+                await done()
+            default:
+                break
+            }
         }
     }
 }
