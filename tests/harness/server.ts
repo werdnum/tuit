@@ -2,7 +2,7 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { startOidcProvider } from "./oidc.ts";
-import { createDatabase, freePort, waitFor } from "./postgres.ts";
+import { createDatabase, dropDatabase, freePort, waitFor } from "./postgres.ts";
 
 const execFileP = promisify(execFile);
 export const ROOT = join(import.meta.dirname, "..", "..");
@@ -80,19 +80,20 @@ export class TestServer {
   dbUrl = "";
   env: NodeJS.ProcessEnv = {};
   output = "";
-  private proc: ChildProcess | null = null;
+  proc: ChildProcess | null = null;
   private stopIdp: (() => Promise<void>) | null = null;
+  private dropDb: (() => Promise<void>) | null = null;
   private clockAt: string | null = null;
 
   static async start(opts: StartOptions = {}): Promise<TestServer> {
     const adminUrl = process.env.TUIT_TEST_PG_URL;
     if (!adminUrl) throw new Error("TUIT_TEST_PG_URL not set (global setup should start postgres)");
-    const dbUrl = await createDatabase(adminUrl);
     // freePort's port is only free when it's picked; under parallel tests another process can
     // take it before the server binds. Pick again rather than fail the test.
     for (let attempt = 1; ; attempt++) {
       const s = new TestServer();
-      s.dbUrl = dbUrl;
+      s.dbUrl = await createDatabase(adminUrl);
+      s.dropDb = () => dropDatabase(adminUrl, s.dbUrl);
       try {
         await s.boot(opts);
         return s;
@@ -164,7 +165,8 @@ export class TestServer {
 
   private async kill(): Promise<void> {
     const proc = this.proc;
-    if (!proc || proc.exitCode !== null) return;
+    // A child ended by a signal has a signalCode and no exitCode, and won't emit exit again.
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
     const exited = new Promise((r) => proc.once("exit", r));
     proc.kill("SIGTERM");
     await exited;
@@ -173,6 +175,7 @@ export class TestServer {
   async stop(): Promise<void> {
     await this.kill();
     await this.stopIdp?.();
+    await this.dropDb?.();
   }
 
   /** Pin the server clock (ISO instant, or a Date). Pass null to return to real time. */

@@ -1,23 +1,23 @@
 import pg from "pg";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { Database } from "../../src/db/db.ts";
-import { createDatabase } from "../harness/postgres.ts";
+import { createDatabase, dropDatabase } from "../harness/postgres.ts";
 
+const adminUrl = process.env.TUIT_TEST_PG_URL as string;
 let db: Database | undefined;
+let url: string;
+
+beforeEach(async () => {
+  url = await createDatabase(adminUrl);
+});
 
 afterEach(async () => {
   await db?.close();
   db = undefined;
+  await dropDatabase(adminUrl, url);
 });
 
-async function freshDatabase(): Promise<string> {
-  const adminUrl = process.env.TUIT_TEST_PG_URL;
-  if (!adminUrl) throw new Error("TUIT_TEST_PG_URL not set (global setup should start postgres)");
-  return createDatabase(adminUrl);
-}
-
 test("a read-only server is refused at connect time instead of failing every write", async () => {
-  const url = await freshDatabase();
   const admin = new pg.Client(url);
   await admin.connect();
   // New sessions on this database start read-only, as they would on a standby.
@@ -34,7 +34,7 @@ test("a read-only server is refused at connect time instead of failing every wri
 });
 
 test("a writable server is used as normal", async () => {
-  db = new Database(await freshDatabase());
+  db = new Database(url);
 
   await db.query("CREATE TABLE t (i int)");
   await db.query("INSERT INTO t VALUES (1)");
