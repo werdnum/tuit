@@ -79,8 +79,10 @@ or completion. Every edit carries the revision it was made against. If the task 
 
 A change waiting for a choice holds back only later changes to the same task. A server that is
 briefly down (502, 503, 504) counts as offline, not as a refusal. Signing out discards saved data
-and unsynced changes, with a confirmation that names that consequence. Snapshots and the outbox
-belong to one sign-in and server, use iOS file protection, and are excluded from backup.
+and unsynced changes, with a confirmation that names that consequence. If a sign-in expires
+instead, unsynced changes stay safely on this phone (while hiding signed-out data) until that same
+account signs back in to the same server. Snapshots and the outbox belong to one sign-in and
+server, use iOS file protection, and are excluded from backup.
 
 Enough for now, Show more and area settings still require a connection, and so does ticking a task
 off in the Home Screen widget. Offline search covers only successfully downloaded data.
