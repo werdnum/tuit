@@ -441,6 +441,17 @@ test("the day's list belongs to the day until 4am", async () => {
   expect(late.plan).toEqual([]);
 });
 
+// Sydney's clocks go back at 3am on 5 April 2026 and forward at 2am on 4 October 2026.
+test.each([
+  ["2026-04-05T03:30:00+10:00", "2026-04-04", "2026-04-04T18:00:00.000Z"],
+  ["2026-10-04T03:30:00+11:00", "2026-10-03", "2026-10-03T17:00:00.000Z"],
+  ["2026-10-04T04:30:00+11:00", "2026-10-04", "2026-10-04T17:00:00.000Z"],
+])("at %s the list is for %s and rests until 4am local, %s", async (now, date, until) => {
+  await server.setClock(now);
+  const view = await alex.post("/api/now/enough", { on: true });
+  expect(view).toMatchObject({ date, enough_until: until });
+});
+
 test("an agent handing a person a task that waits on a reply must set a follow-up", async () => {
   const agent = await server.api("alex", "claude");
   const id = await add(alex, "get the strata quote");

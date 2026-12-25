@@ -11,7 +11,7 @@ import {
   type UserInfo,
   visibleSql,
 } from "./tasks.ts";
-import { local, localDate, momentFromColumns } from "./time.ts";
+import { local, momentFromColumns } from "./time.ts";
 import {
   DEFAULT_PRIORITY,
   normalizeArea,
@@ -329,7 +329,8 @@ interface PlanRow {
 
 /** The list's day starts at 4am local time, so a late night still belongs to the day before. */
 function planDay(at: Date): string {
-  return localDate(new Date(at.getTime() - DAY_STARTS_AT_HOUR * 3_600_000));
+  const l = local(at);
+  return (l.hour < DAY_STARTS_AT_HOUR ? l.minus({ days: 1 }) : l).toISODate() as string;
 }
 
 export class Board {

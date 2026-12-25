@@ -6,6 +6,7 @@ import { parseMoment } from "../../src/domain/time.ts";
 
 const saturdayMorning = new Date("2026-10-10T09:00:00+11:00");
 const thursdayNight = new Date("2026-10-08T23:30:00+11:00");
+const fridayMorning = new Date("2026-10-09T08:00:00+11:00");
 
 test.each([
   ["sat", saturdayMorning, { date: "2026-10-10" }],
@@ -17,8 +18,10 @@ test.each([
   ["in 2 weeks", saturdayMorning, { date: "2026-10-24" }],
   ["2 days ago", saturdayMorning, { date: "2026-10-08" }],
   ["2026-12-25", saturdayMorning, { date: "2026-12-25" }],
-  // Late in the local evening the UTC date is already tomorrow; "tomorrow" is still Friday.
   ["tomorrow", thursdayNight, { date: "2026-10-09" }],
+  // Until 11am in Sydney the UTC date is still yesterday: Thursday here, whose tomorrow is Friday.
+  ["today", fridayMorning, { date: "2026-10-09" }],
+  ["tomorrow", fridayMorning, { date: "2026-10-10" }],
 ])("%s is a calendar date", (input, now, expected) => {
   expect(parseMoment(input, now)).toEqual(expected);
 });
