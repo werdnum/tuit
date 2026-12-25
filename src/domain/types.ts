@@ -107,7 +107,7 @@ export interface Task {
   area: string | null;
   /** The task this is a part of. One level: a part has no parts of its own. */
   parent_id: string | null;
-  /** The surviving task this task was merged into, if closed via merge. */
+  /** The surviving task this task was merged into, if closed via merge. Always null while active. */
   merged_into: string | null;
   /** Machine-managed correlation keys (key -> value), stored out-of-band from the brief. */
   external_keys: Record<string, string>;
@@ -192,7 +192,8 @@ export function taskFromRow(r: any): Task {
     expires: momentFromColumns(r.expires_date, r.expires_at),
     area: r.area,
     parent_id: r.parent_id ?? null,
-    merged_into: r.merged_into ?? null,
+    // Rows reactivated before writeTask cleared the link may still hold a stale one.
+    merged_into: CLOSED_STATES.includes(r.state) ? (r.merged_into ?? null) : null,
     external_keys: r.external_keys ?? {},
     ...(r.open_parts ? { open_parts: r.open_parts } : {}),
     ...(r.parent_title != null ? { parent_title: r.parent_title } : {}),
