@@ -45,7 +45,7 @@ async function shutdown(): Promise<void> {
   clearInterval(timer);
   server.close();
   await app.live.stop();
-  app.notifier.close();
+  await app.notifier.close();
   await app.webhooks.close();
   await app.claudeTriggers.close();
   await db.close();
