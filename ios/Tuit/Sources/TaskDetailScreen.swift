@@ -377,7 +377,10 @@ struct TaskDetailScreen: View {
 
             if let activity = v.activity, !activity.isEmpty {
                 Section("History") {
-                    ForEach(activity.reversed()) { entry in ActivityRow(entry: entry) }
+                    ForEach(activity.reversed()) { entry in
+                        ActivityRow(entry: entry)
+                            .accessibilityIdentifier("task-history-entry")
+                    }
                 }
             }
 
