@@ -13,7 +13,6 @@
 		059E46409D7F5F81AEC566A5 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = A866555149843BAF61AD2026 /* API.swift */; };
 		0F5EBCB4504B7C802C274AFF /* WatchSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68FF26F103846455F5787B2B /* WatchSync.swift */; };
 		1135EF840EA562742D521CDD /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02057653338FB9691E6FB8D /* Keychain.swift */; };
-		1139D649F5A2A478896E06F3 /* OfflineMergeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D4C53A3FCB893D3D0ADBE8C /* OfflineMergeTests.swift */; };
 		1139D649F5A2A478896E06F2 /* OfflineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D4C53A3FCB893D3D0ADBE8B /* OfflineTests.swift */; };
 		133ACA713234941E48C9EB56 /* TuitWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FA65ABCF6E33E8B30745967 /* TuitWatchApp.swift */; };
 		15408B7BA31693038A67E88C /* Credentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECE314DE53727EF8B6D90C6F /* Credentials.swift */; };
@@ -31,8 +30,10 @@
 		3EF89D3D618ADCDE9BFFBF57 /* TuistBundle+TuitWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2ACB3AE6841AA2B8D469D3B /* TuistBundle+TuitWatch.swift */; };
 		3F4F38C567761B0D04DF29CB /* OfflineUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 628D04EBFD324EED45C122C1 /* OfflineUITests.swift */; };
 		46D72BFBFFE45C849FD8BAB3 /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = B540EA828C9E5933B42B5FB2 /* Formatting.swift */; };
+		48FCD4B574792669C6D43519 /* NowScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD9C4E75E250D2717CB1C9D4 /* NowScreenTests.swift */; };
 		4F8882C73170C6448E1079B5 /* TuitWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 5BF76CE7802158AEEF80CF5D /* TuitWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		56A5246E3A123DA2CE929D48 /* WidgetAccessoryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A405AF857F958569A9F57FE /* WidgetAccessoryViews.swift */; };
+		599C4C3023D43793874A2F44 /* OfflineMergeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44DA81DFA484E90D122B8FE8 /* OfflineMergeTests.swift */; };
 		5CE6568C2A73994CEF03EE62 /* Credentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECE314DE53727EF8B6D90C6F /* Credentials.swift */; };
 		64E3141E4858D2BD884B4AAA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D8AC2D3BE5C07A6B0467DC82 /* Assets.xcassets */; };
 		686AD71D49DD4947146B80C4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 80AB2C32FF6740FA218C3474 /* Assets.xcassets */; };
@@ -53,6 +54,7 @@
 		A0DAE0EE057EF6DB0CFF35BC /* ModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6FDDF7DA019D9268DE2F26F /* ModelTests.swift */; };
 		A127111F28F860D00B44120E /* TuistAssets+Tuit.swift in Sources */ = {isa = PBXBuildFile; fileRef = E133198F95B22AC7181A78DF /* TuistAssets+Tuit.swift */; };
 		A37D9A11480B4A217DDE27FD /* TuistAssets+TuitWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43D48D929526AE7004E55151 /* TuistAssets+TuitWidgets.swift */; };
+		A749FFC4B3A7DB7AC1570EAF /* OfflineChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DB1A82619DA41860E993710 /* OfflineChanges.swift */; };
 		A86FD2BAAD54D69C60623BCA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E718C47398DEF93FFF908F12 /* Assets.xcassets */; };
 		A88E5A81E3BE150BDF15DEAD /* TasksScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A160032DA9AEF184ADA87852 /* TasksScreen.swift */; };
 		AAA49F7C3B2B73C79D10A49F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 702B5BDCD31A0183B5D8E6EE /* Models.swift */; };
@@ -60,11 +62,10 @@
 		C074FED757D741D04DF81D9E /* TuitWatchWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBC54F70DC849FF3E87AEA35 /* TuitWatchWidgetsBundle.swift */; };
 		C2868F55EAC37B815864A9A6 /* TaskDetailScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5F31EA8ECFD850DD856CEB5 /* TaskDetailScreen.swift */; };
 		C3884A00D869758AA283A8F6 /* WidgetAccessoryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A405AF857F958569A9F57FE /* WidgetAccessoryViews.swift */; };
+		C59831FA36AA639D8A67FF4C /* OfflineChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DB1A82619DA41860E993710 /* OfflineChanges.swift */; };
 		C64454B8242C0D08E4143FEF /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 702B5BDCD31A0183B5D8E6EE /* Models.swift */; };
 		C6D902388A32D153F9C8C167 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = A866555149843BAF61AD2026 /* API.swift */; };
-		C826A1FA27A3B2E1C8F57B91 /* OfflineChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BABE66F7FC18457D503C7BB /* OfflineChanges.swift */; };
 		C826A1FA27A3B2E1C8F57B90 /* OfflineStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BABE66F7FC18457D503C7BA /* OfflineStore.swift */; };
-		CE52738BA40DCD2A2C8B6C70 /* OfflineChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BABE66F7FC18457D503C7BB /* OfflineChanges.swift */; };
 		CE52738BA40DCD2A2C8B6C6F /* OfflineStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BABE66F7FC18457D503C7BA /* OfflineStore.swift */; };
 		CF3EC7D0BC6D3E5E69BC68C3 /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA626FD9E98F20BEE7A35111 /* Sheets.swift */; };
 		D0777D94563D1A53B67FB53E /* WidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9288C248C6917F14E793F979 /* WidgetTests.swift */; };
@@ -225,7 +226,9 @@
 		3F9AE97E858F92E9AD7BA6C1 /* TuitWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TuitWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		439F087516A2F80CE1061E18 /* TaskSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskSharing.swift; sourceTree = "<group>"; };
 		43D48D929526AE7004E55151 /* TuistAssets+TuitWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TuistAssets+TuitWidgets.swift"; sourceTree = "<group>"; };
+		44DA81DFA484E90D122B8FE8 /* OfflineMergeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineMergeTests.swift; sourceTree = "<group>"; };
 		4CEDB69C4C2C378341665B7B /* TuitUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TuitUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4DB1A82619DA41860E993710 /* OfflineChanges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineChanges.swift; sourceTree = "<group>"; };
 		4E59CEA820FD377F504DBA71 /* TuitTests-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "TuitTests-Info.plist"; sourceTree = "<group>"; };
 		4FDB24E0B656BE47042C35E7 /* Tuit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tuit.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A2B6394AAB09D285C32519E /* TuistAssets+TuitWatchWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TuistAssets+TuitWatchWidgets.swift"; sourceTree = "<group>"; };
@@ -242,11 +245,9 @@
 		750AF4453B89AC78E66B782B /* TuitWatchWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TuitWatchWidgets.entitlements; sourceTree = "<group>"; };
 		7B5C654DC25F7A724B332880 /* TuitApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuitApp.swift; sourceTree = "<group>"; };
 		80AB2C32FF6740FA218C3474 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		8D4C53A3FCB893D3D0ADBE8C /* OfflineMergeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineMergeTests.swift; sourceTree = "<group>"; };
 		8D4C53A3FCB893D3D0ADBE8B /* OfflineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineTests.swift; sourceTree = "<group>"; };
 		9288C248C6917F14E793F979 /* WidgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetTests.swift; sourceTree = "<group>"; };
 		9534803CC26812491D9E4F3D /* WatchNowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchNowView.swift; sourceTree = "<group>"; };
-		9BABE66F7FC18457D503C7BB /* OfflineChanges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineChanges.swift; sourceTree = "<group>"; };
 		9BABE66F7FC18457D503C7BA /* OfflineStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineStore.swift; sourceTree = "<group>"; };
 		9EC1DAC11121ABFDE2D83360 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		A160032DA9AEF184ADA87852 /* TasksScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksScreen.swift; sourceTree = "<group>"; };
@@ -275,6 +276,7 @@
 		F6253FAE10E5334AF4740DA3 /* Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications.swift; sourceTree = "<group>"; };
 		F79C39A43BEC408CD9221233 /* TuistBundle+TuitWatchWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TuistBundle+TuitWatchWidgets.swift"; sourceTree = "<group>"; };
 		FBC54F70DC849FF3E87AEA35 /* TuitWatchWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuitWatchWidgetsBundle.swift; sourceTree = "<group>"; };
+		FD9C4E75E250D2717CB1C9D4 /* NowScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowScreenTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -345,8 +347,9 @@
 			isa = PBXGroup;
 			children = (
 				D6FDDF7DA019D9268DE2F26F /* ModelTests.swift */,
+				FD9C4E75E250D2717CB1C9D4 /* NowScreenTests.swift */,
 				03F3D2FD310F42161F708B92 /* OfflineIntegrationTests.swift */,
-				8D4C53A3FCB893D3D0ADBE8C /* OfflineMergeTests.swift */,
+				44DA81DFA484E90D122B8FE8 /* OfflineMergeTests.swift */,
 				8D4C53A3FCB893D3D0ADBE8B /* OfflineTests.swift */,
 				9288C248C6917F14E793F979 /* WidgetTests.swift */,
 			);
@@ -391,8 +394,8 @@
 				702B5BDCD31A0183B5D8E6EE /* Models.swift */,
 				F6253FAE10E5334AF4740DA3 /* Notifications.swift */,
 				747F5B61516EE8749F7AC0F4 /* NowScreen.swift */,
+				4DB1A82619DA41860E993710 /* OfflineChanges.swift */,
 				D4249A281BA28891066A4417 /* OfflineStatus.swift */,
-				9BABE66F7FC18457D503C7BB /* OfflineChanges.swift */,
 				9BABE66F7FC18457D503C7BA /* OfflineStore.swift */,
 				9EC1DAC11121ABFDE2D83360 /* Session.swift */,
 				DA626FD9E98F20BEE7A35111 /* Sheets.swift */,
@@ -806,8 +809,8 @@
 				C64454B8242C0D08E4143FEF /* Models.swift in Sources */,
 				3BEBE7C60014751AEDE62671 /* Notifications.swift in Sources */,
 				87AA386DDAC9C0E78979ED9A /* NowScreen.swift in Sources */,
+				A749FFC4B3A7DB7AC1570EAF /* OfflineChanges.swift in Sources */,
 				8462E1D8318294E3EBF3D359 /* OfflineStatus.swift in Sources */,
-				CE52738BA40DCD2A2C8B6C70 /* OfflineChanges.swift in Sources */,
 				CE52738BA40DCD2A2C8B6C6F /* OfflineStore.swift in Sources */,
 				28F92A3CFF1C46EBCD508269 /* Session.swift in Sources */,
 				CF3EC7D0BC6D3E5E69BC68C3 /* Sheets.swift in Sources */,
@@ -833,7 +836,7 @@
 				46D72BFBFFE45C849FD8BAB3 /* Formatting.swift in Sources */,
 				1135EF840EA562742D521CDD /* Keychain.swift in Sources */,
 				DBED6D3FE8C017E2B9EBDB28 /* Models.swift in Sources */,
-				C826A1FA27A3B2E1C8F57B91 /* OfflineChanges.swift in Sources */,
+				C59831FA36AA639D8A67FF4C /* OfflineChanges.swift in Sources */,
 				C826A1FA27A3B2E1C8F57B90 /* OfflineStore.swift in Sources */,
 				F4A9A021EB2D7C5E298D5FFE /* TuitNowWidget.swift in Sources */,
 				16CD2AF1DD328980969232D4 /* TuitWidgetsBundle.swift in Sources */,
@@ -846,8 +849,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				A0DAE0EE057EF6DB0CFF35BC /* ModelTests.swift in Sources */,
+				48FCD4B574792669C6D43519 /* NowScreenTests.swift in Sources */,
 				B3F6299C7F7DC3996C8AF3C2 /* OfflineIntegrationTests.swift in Sources */,
-				1139D649F5A2A478896E06F3 /* OfflineMergeTests.swift in Sources */,
+				599C4C3023D43793874A2F44 /* OfflineMergeTests.swift in Sources */,
 				1139D649F5A2A478896E06F2 /* OfflineTests.swift in Sources */,
 				D0777D94563D1A53B67FB53E /* WidgetTests.swift in Sources */,
 			);
