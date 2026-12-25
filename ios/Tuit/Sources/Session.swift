@@ -202,9 +202,10 @@ final class Session {
             return
         }
         error = nil
-        remember(.pasted(raw.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let nextCredentials = Credentials.pasted(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        remember(nextCredentials)
         await refreshMe()
-        if me == nil { signOutLocally() }
+        if credentials === nextCredentials, me == nil { signOutLocally() }
     }
 
     private func remember(_ credentials: Credentials) {
@@ -225,9 +226,10 @@ final class Session {
     }
 
     func refreshMe() async {
-        guard let api else { return }
+        guard let credentials, let store = offlineStore, let api else { return }
         do {
             let loaded: Me = try await api.get("/me")
+            guard self.credentials === credentials, self.offlineStore === store else { return }
             me = loaded
             if let zone = loaded.timezone.flatMap(TimeZone.init(identifier:)) { Household.zone = zone }
             if loaded.agent != nil {
@@ -237,12 +239,12 @@ final class Session {
             }
             error = nil
             if let userId = loaded.user?.id,
-               let store = offlineStore,
                !store.offline,
                ((try? store.restorePreservedPending(for: userId)) ?? 0) > 0 {
                 changeTick += 1
             }
         } catch {
+            guard self.credentials === credentials, self.offlineStore === store else { return }
             handle(error)
         }
     }
@@ -316,16 +318,20 @@ final class Session {
     }
 
     func syncPending() async {
-        guard let api else { return }
-        let settled = offlineStore?.settled
+        guard let credentials, let store = offlineStore, let api else { return }
+        let settled = store.settled
         do {
             try await api.sync()
-            if offlineStore?.settled != settled { changeTick += 1 }
-        } catch { handle(error) }
+            guard self.credentials === credentials, self.offlineStore === store else { return }
+            if store.settled != settled { changeTick += 1 }
+        } catch {
+            guard self.credentials === credentials, self.offlineStore === store else { return }
+            handle(error)
+        }
     }
 
     func checkForChanges() async {
-        guard let api, let store = offlineStore else { return }
+        guard let credentials, let store = offlineStore, let api else { return }
         let wasOffline = store.offline
         let first = !caughtUp
         do {
@@ -335,6 +341,7 @@ final class Session {
             var cursor = store.cursor
             while true {
                 let page: ChangePage = try await api.get("/changes", query: ["after": cursor ?? "latest", "limit": "500"])
+                guard self.credentials === credentials, self.offlineStore === store else { return }
                 changed.formUnion(page.events.compactMap(\.task?.id))
                 let more = cursor != nil && page.events.count >= 500
                 cursor = page.cursor
@@ -343,25 +350,28 @@ final class Session {
             guard first || wasOffline || store.cursor != cursor else { return }
             changeTick += 1
             // Only move on once everything it points past is saved; otherwise the next poll redoes it.
-            if try await refreshSaved(changed: changed) {
+            if try await refreshSaved(changed: changed, credentials: credentials, store: store) {
+                guard self.credentials === credentials, self.offlineStore === store else { return }
                 try store.setCursor(cursor)
                 caughtUp = true
             }
         } catch is CancellationError {
             return
         } catch {
+            guard self.credentials === credentials, self.offlineStore === store else { return }
             handle(error)
         }
     }
 
     /// Saves Now, the full task list, and the detail and history of tasks that moved, so browsing
     /// and search work on a trip. False when the connection dropped part-way.
-    private func refreshSaved(changed: Set<String>) async throws -> Bool {
-        guard let api, let store = offlineStore else { return false }
+    private func refreshSaved(changed: Set<String>, credentials: Credentials, store: OfflineStore) async throws -> Bool {
+        guard let api, self.credentials === credentials, self.offlineStore === store else { return false }
         let now: NowView? = try? await api.get("/now")
+        guard self.credentials === credentials, self.offlineStore === store else { return false }
         if let now { publishNow(now) }
         let list: TaskList = try await api.get("/tasks")
-        guard !store.offline else { return false }
+        guard self.credentials === credentials, self.offlineStore === store, !store.offline else { return false }
         for task in store.staleDetails(in: list.tasks, changed: changed, now: now) {
             try Task.checkCancellation()
             do {
@@ -369,7 +379,7 @@ final class Session {
             } catch APIError.notFound {
                 continue // Gone since the list was read.
             }
-            if store.offline { return false }
+            guard self.credentials === credentials, self.offlineStore === store, !store.offline else { return false }
         }
         return true
     }

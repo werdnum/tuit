@@ -399,9 +399,26 @@ struct OfflineTests {
 
 nonisolated private final class OfflineProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var reply: (@Sendable (URLRequest) throws -> (Int, Data))?
+    nonisolated(unsafe) static var asyncReply: (@Sendable (URLRequest) async throws -> (Int, Data))?
     nonisolated override class func canInit(with request: URLRequest) -> Bool { true }
     nonisolated override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     nonisolated override func startLoading() {
+        let request = self.request
+        let client = self.client
+        if let asyncReply = Self.asyncReply {
+            Task.detached {
+                do {
+                    let (status, data) = try await asyncReply(request)
+                    let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+                    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                } catch {
+                    client?.urlProtocol(self, didFailWithError: error)
+                }
+            }
+            return
+        }
         do {
             let (status, data) = try Self.reply!(request)
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
@@ -566,6 +583,7 @@ struct OfflineAPITests {
         var expiredTokens: Set<String> = []
         var refreshShouldFail401 = false
         var apiShouldRejectExpiredAccess401 = false
+        var gateNextAlexMe = false
         var currentTitle = "Original title"
         var currentRevision = 1
         var alphaMutations: [(user: String, title: String)] = []
@@ -605,6 +623,7 @@ struct OfflineAPITests {
 
     private func cleanupSessionTestEnv(storage: URL, suiteName: String) {
         OfflineProtocol.reply = nil
+        OfflineProtocol.asyncReply = nil
         OfflineStore.resetAll(in: storage)
         try? FileManager.default.removeItem(at: storage)
         UserDefaults.standard.removePersistentDomain(forName: suiteName)
@@ -1000,5 +1019,159 @@ struct OfflineAPITests {
         await relaunched.syncPending()
         #expect(relaunched.offlineStore?.pending.isEmpty == true)
         #expect(server.withLock { $0.patchedTitles } == ["offline-survived"])
+    }
+
+    nonisolated private final class AsyncGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entered = false
+        private var enteredWaiter: CheckedContinuation<Void, Never>?
+        private var released = false
+        private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+        func waitForEntry() async {
+            await withCheckedContinuation { cont in
+                lock.lock()
+                if entered {
+                    lock.unlock()
+                    cont.resume()
+                } else {
+                    enteredWaiter = cont
+                    lock.unlock()
+                }
+            }
+        }
+
+        func pauseHere() async {
+            let waiterToResume: CheckedContinuation<Void, Never>? = {
+                lock.lock()
+                defer { lock.unlock() }
+                entered = true
+                let w = enteredWaiter
+                enteredWaiter = nil
+                return w
+            }()
+            waiterToResume?.resume()
+
+            await withCheckedContinuation { cont in
+                lock.lock()
+                if released {
+                    lock.unlock()
+                    cont.resume()
+                } else {
+                    releaseWaiter = cont
+                    lock.unlock()
+                }
+            }
+        }
+
+        func release() {
+            let waiterToResume: CheckedContinuation<Void, Never>? = {
+                lock.lock()
+                defer { lock.unlock() }
+                released = true
+                let w = releaseWaiter
+                releaseWaiter = nil
+                return w
+            }()
+            waiterToResume?.resume()
+        }
+    }
+
+    @Test func sessionIgnoresStaleInFlightRefreshMeAfterAuthExpiryAndAccountSwitch() async throws {
+        let (storage, defaults, suiteName, urlSession) = makeSessionTestEnv()
+        defer { cleanupSessionTestEnv(storage: storage, suiteName: suiteName) }
+
+        let server = SessionFakeServer(baseTaskJSON: taskJSON)
+        let gate = AsyncGate()
+
+        OfflineProtocol.asyncReply = { request in
+            let path = request.url?.path() ?? ""
+            let auth = request.value(forHTTPHeaderField: "Authorization") ?? ""
+            let token = auth.hasPrefix("Bearer ") ? String(auth.dropFirst(7)) : ""
+            if path == "/api/me", token == "alex-token" {
+                let shouldGate = server.withLock { s in
+                    if s.gateNextAlexMe {
+                        s.gateNextAlexMe = false
+                        return true
+                    }
+                    return false
+                }
+                if shouldGate {
+                    await gate.pauseHere()
+                }
+                return (200, try Self.meJSON(userId: "alex", name: "Alex"))
+            }
+            return try server.withLock { s in
+                if s.networkOffline { throw URLError(.notConnectedToInternet) }
+                if s.expiredTokens.contains(token) {
+                    return (401, Data(#"{"error":"unauthenticated","message":"Expired"}"#.utf8))
+                }
+                if path == "/api/me", token == "bob-token" {
+                    return (200, try Self.meJSON(userId: "bob", name: "Bob"))
+                }
+                if request.httpMethod == "PATCH", path == "/api/tasks/mygvj5ep" {
+                    let json = (try? JSONSerialization.jsonObject(with: Self.requestBodyData(request))) as? [String: Any]
+                    let title = json?["title"] as? String ?? ""
+                    s.alphaMutations.append((token == "bob-token" ? "bob" : "alex", title))
+                    return (200, try s.taskViewData(title: title, revision: 2))
+                }
+                return (404, Data())
+            }
+        }
+
+        let session = Session(storageDirectory: storage, userDefaults: defaults, urlSession: urlSession)
+        session.serverURL = "https://alpha.example"
+        await session.signIn(withToken: "alex-token")
+        #expect(session.me?.user?.id == "alex")
+
+        // Queue an offline edit for alex.
+        server.withLock { $0.networkOffline = true }
+        do {
+            let _: TaskView = try await #require(session.api).patch(
+                "/tasks/mygvj5ep",
+                EditBody(title: "Alex edit during race", expectedRevision: 1)
+            )
+        } catch APIError.queued { }
+        #expect(session.offlineStore?.pending.count == 1)
+
+        // Start an in-flight online refreshMe() for alex, hold it open on the fake server, then expire alex's session.
+        session.offlineStore?.setOffline(false)
+        server.withLock {
+            $0.gateNextAlexMe = true
+            $0.networkOffline = false
+        }
+        let staleRefresh = Task { await session.refreshMe() }
+        await gate.waitForEntry()
+
+        server.withLock { $0.expiredTokens.insert("alex-token") }
+        await session.syncPending()
+        #expect(!session.isSignedIn)
+
+        // Sign in as bob on the same server before alex's in-flight /me completes.
+        await session.signIn(withToken: "bob-token")
+        #expect(session.isSignedIn)
+        #expect(session.me?.user?.id == "bob")
+        #expect(session.offlineStore?.pending.isEmpty == true)
+
+        // Let alex's stale /me finish: must NOT overwrite bob's `me` or import alex's pending edit into bob's store.
+        gate.release()
+        await staleRefresh.value
+        #expect(session.me?.user?.id == "bob")
+        #expect(session.offlineStore?.pending.isEmpty == true)
+        await session.syncPending()
+        #expect(server.withLock { $0.alphaMutations.isEmpty })
+
+        // When bob signs out and alex signs back in, alex still recovers and replays alex's edit once.
+        await session.signOut()
+        server.withLock { $0.expiredTokens.remove("alex-token") }
+        await session.signIn(withToken: "alex-token")
+        #expect(session.me?.user?.id == "alex")
+        #expect(session.offlineStore?.pending.count == 1)
+        await session.syncPending()
+        #expect(session.offlineStore?.pending.isEmpty == true)
+        let mutations = server.withLock { $0.alphaMutations }
+        #expect(mutations.count == 1)
+        #expect(mutations.first?.user == "alex")
+        #expect(mutations.first?.title == "Alex edit during race")
     }
 }
