@@ -39,11 +39,16 @@ const QueueSaveInput = z
   })
   .strict();
 
-async function body(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
+/**
+ * The request's JSON. No body means no options, but one that was cut off or garbled is refused:
+ * reading it as empty would act on a request nobody made and drop its revision check.
+ */
+async function body(c: Context): Promise<unknown> {
   try {
-    return await c.req.json();
+    const text = await c.req.text();
+    return text === "" ? {} : JSON.parse(text);
   } catch {
-    return {};
+    throw new ValidationError("The request body is not valid JSON");
   }
 }
 
