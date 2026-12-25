@@ -100,6 +100,7 @@ export class Notifier {
   private publicKey: string | null = null;
   private running: Promise<void> | null = null;
   private again = false;
+  private closed = false;
   private lastPrune = 0;
   /** When each person was last sent something (wall time), for gathering bursts. */
   private readonly lastSent = new Map<string, number>();
@@ -309,6 +310,7 @@ export class Notifier {
 
   /** Decide and send whatever is due. Calls while a run is in progress coalesce into one more. */
   kick(): Promise<void> {
+    if (this.closed) return this.running ?? Promise.resolve();
     if (this.running) {
       this.again = true;
       return this.running;
@@ -328,7 +330,11 @@ export class Notifier {
     return this.running;
   }
 
-  close(): void {
+  /** Stop, letting a push in flight record that it was sent so a restart doesn't repeat it. */
+  async close(): Promise<void> {
+    this.closed = true;
+    await this.running;
+    // After the last run, which may have scheduled a burst. The next start sends it.
     if (this.burstTimer) clearTimeout(this.burstTimer);
     this.burstTimer = null;
     this.apns?.close();

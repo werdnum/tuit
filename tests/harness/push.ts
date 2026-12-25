@@ -20,6 +20,8 @@ export class FakeWebPush {
   readonly received: (Pushed & { device: string; headers: Record<string, string> })[] = [];
   /** Status to answer per device (default 201). */
   readonly status = new Map<string, number>();
+  /** Resolves when a received push may be answered; unset answers at once. */
+  hold: Promise<void> | null = null;
   private server: Server | null = null;
   private base = "";
   private readonly subs = new Map<string, { ecdh: ReturnType<typeof createECDH>; auth: Buffer }>();
@@ -49,6 +51,7 @@ export class FakeWebPush {
         device,
         headers: req.headers as Record<string, string>,
       });
+      await f.hold;
       res.writeHead(201);
       res.end();
     });

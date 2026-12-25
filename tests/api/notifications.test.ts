@@ -374,6 +374,28 @@ describe("web push", () => {
     const got = await pushes("alex-phone", 2);
     expect(got.map((g) => g.title)).toEqual(["Book flights", "Book hotel"]);
   });
+
+  test("a push still being answered when the server stops isn't sent again", async () => {
+    await turnOn(alex, "alex-phone");
+    let answer = () => {};
+    push.hold = new Promise((resolve) => {
+      answer = resolve;
+    });
+    const id = await add(sam, "Book flights");
+    await sam.post(`/api/tasks/${id}/handoff`, { to: "alex" });
+    await pushes("alex-phone", 1);
+
+    const restarted = server.restart();
+    // Long enough for the old process to have stopped, if it doesn't wait for the answer.
+    await new Promise((r) => setTimeout(r, 1000));
+    answer();
+    await restarted;
+
+    const id2 = await add(sam, "Book hotel");
+    await sam.post(`/api/tasks/${id2}/handoff`, { to: "alex" });
+    const got = await pushes("alex-phone", 2);
+    expect(got.map((g) => g.title)).toEqual(["Book flights", "Book hotel"]);
+  });
 });
 
 describe("iPhone app (APNs)", () => {
