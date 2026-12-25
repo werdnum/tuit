@@ -2,22 +2,30 @@ import Foundation
 import Testing
 @testable import Tuit
 
-nonisolated private final class NowScreenTransport: URLProtocol, @unchecked Sendable {
+nonisolated final class NowScreenTransport: URLProtocol, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) async throws -> (Int, Data)
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var _handler: Handler?
+    nonisolated(unsafe) private static var _handlersByHost: [String: Handler] = [:]
     nonisolated(unsafe) private static var _activeTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    static func setHandler(_ handler: Handler?) {
+    static func setHandler(_ handler: Handler?, forHost host: String? = nil) {
         lock.lock()
-        _handler = handler
+        if let host {
+            _handlersByHost[host] = handler
+        } else {
+            _handler = handler
+        }
         lock.unlock()
     }
 
-    private static func currentHandler() -> Handler? {
+    private static func currentHandler(for request: URLRequest) -> Handler? {
         lock.lock()
         defer { lock.unlock() }
+        if let host = request.url?.host(), let handler = _handlersByHost[host] {
+            return handler
+        }
         return _handler
     }
 
@@ -37,7 +45,7 @@ nonisolated private final class NowScreenTransport: URLProtocol, @unchecked Send
     nonisolated override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     nonisolated override func startLoading() {
-        guard let handler = Self.currentHandler() else {
+        guard let handler = Self.currentHandler(for: request) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
@@ -69,7 +77,7 @@ nonisolated private final class NowScreenTransport: URLProtocol, @unchecked Send
     }
 }
 
-nonisolated private final class HeldRequestGate: @unchecked Sendable {
+nonisolated final class HeldRequestGate: @unchecked Sendable {
     private let lock = NSLock()
     private var requestContinuation: CheckedContinuation<URLRequest, Never>?
     private var arrivedRequest: URLRequest?

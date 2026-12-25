@@ -40,7 +40,6 @@ final class OfflineStore {
     private var active = true
     private var unreadable = false
     private var responses: [String: Data] = [:]
-    private var rejectedErrors: [String: APIError] = [:]
     private static var current: OfflineStore?
 
     static var defaultDirectory: URL {
@@ -73,7 +72,6 @@ final class OfflineStore {
     }
 
     func takeResponse(_ id: String) -> Data? { responses.removeValue(forKey: id) }
-    func takeRejectedError(_ id: String) -> APIError? { rejectedErrors.removeValue(forKey: id) }
     private(set) var offline = false
     private(set) var reachabilityGeneration: UInt64 = 0
     private(set) var syncing = false
@@ -350,7 +348,6 @@ final class OfflineStore {
         next.pending.removeAll { item in
             let orphan = gone.contains(item.taskID) || item.localParentID.map(gone.contains) == true
             guard item.id == id || orphan else { return false }
-            rejectedErrors.removeValue(forKey: item.id)
             if item.operation == .create { gone.insert(item.taskID) }
             return true
         }
@@ -420,7 +417,6 @@ final class OfflineStore {
         state.snapshots = [:]
         state.pending = []
         responses = [:]
-        rejectedErrors = [:]
         guard deleteFile else { return }
         do { if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) } }
         catch { storageError = "Couldn't remove saved data: \(error.localizedDescription)" }
@@ -616,13 +612,8 @@ final class OfflineStore {
                 var next = state
                 if let i = next.pending.firstIndex(where: { $0.id == item.id }) {
                     next.pending[i].problem = error.localizedDescription
-                    switch error {
-                    case APIError.server, APIError.forbidden, APIError.notFound:
-                        next.pending[i].rejected = true
-                        rejectedErrors[item.id] = error as? APIError
-                    default:
-                        break
-                    }
+                    if case APIError.server = error { next.pending[i].rejected = true }
+                    if case APIError.notFound = error { next.pending[i].rejected = true }
                 }
                 try commit(next)
                 settled += 1

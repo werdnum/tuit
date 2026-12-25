@@ -1,19 +1,13 @@
 import SwiftUI
 
 /// View-state controller for `TaskDetailScreen`: shows a saved snapshot while loading,
-/// clears all cached detail/history/controls if the server withdraws access (403/404), and
+/// clears cached detail/history/controls if the server withdraws access (403/404), and
 /// preserves cached reads across temporary network outages.
 @Observable
 final class TaskDetailScreenModel {
-    enum Unavailable: Equatable {
-        case accessDenied(String)
-        case notSaved(String)
-        case serverError(String)
-    }
-
     var view: TaskView?
     var error: String?
-    var unavailable: Unavailable?
+    var accessDenied = false
     var sheet: TaskDetailScreen.Sheet?
     var confirmClose: String?
     var confirmDone = false
@@ -26,12 +20,11 @@ final class TaskDetailScreenModel {
         if activeTaskId != taskId && !(activeTaskId == nil && sameCapture) {
             clearTaskPresentation()
             error = nil
-            unavailable = nil
-            activeTaskId = taskId
+            accessDenied = false
         } else if let shown = view?.task.id, shown != taskId, shown != session.offlineStore?.resolve(id: taskId) {
             clearTaskPresentation()
             error = nil
-            unavailable = nil
+            accessDenied = false
         }
         activeTaskId = taskId
         loadGeneration += 1
@@ -40,6 +33,7 @@ final class TaskDetailScreenModel {
             if !session.isSignedIn { clearTaskPresentation() }
             return
         }
+        let hadCache = session.offlineStore?.cached("/tasks/\(taskId)") != nil
         if let data = session.offlineStore?.cached("/tasks/\(taskId)") {
             view = try? API.decoder.decode(TaskView.self, from: data)
         }
@@ -48,20 +42,24 @@ final class TaskDetailScreenModel {
             guard generation == loadGeneration, activeTaskId == taskId else { return }
             view = loaded
             error = nil
-            unavailable = nil
+            accessDenied = false
         } catch is CancellationError {
             return
         } catch let err {
             guard generation == loadGeneration, activeTaskId == taskId else { return }
             let message = session.handle(err)
+            let withdrewAccess: Bool
             switch err {
-            case APIError.forbidden, APIError.notFound, APIError.unauthenticated:
-                clearTaskPresentation()
-                unavailable = .accessDenied(message)
-            case APIError.transport:
-                if view == nil { unavailable = .notSaved(message) }
+            case APIError.notFound, APIError.unauthenticated:
+                withdrewAccess = true
+            case APIError.server:
+                withdrewAccess = (hadCache || view != nil) && session.offlineStore?.cached("/tasks/\(taskId)") == nil
             default:
-                if view == nil { unavailable = .serverError(message) }
+                withdrewAccess = false
+            }
+            if withdrewAccess {
+                clearTaskPresentation()
+                accessDenied = true
             }
             self.error = message
         }
@@ -79,7 +77,7 @@ final class TaskDetailScreenModel {
         } catch APIError.queued, APIError.needsChoice {
             error = nil
         } catch let err {
-            guard handleMutationError(err, session: session) else { return }
+            guard handleMutationError(err, taskId: taskId, session: session) else { return }
         }
         await load(taskId: taskId, session: session)
     }
@@ -95,22 +93,30 @@ final class TaskDetailScreenModel {
         } catch APIError.queued {
             error = nil
         } catch let err {
-            guard handleMutationError(err, session: session) else { return }
+            guard handleMutationError(err, taskId: taskId, session: session) else { return }
         }
         await load(taskId: taskId, session: session)
     }
 
-    private func handleMutationError(_ err: Error, session: Session) -> Bool {
+    private func handleMutationError(_ err: Error, taskId: String, session: Session) -> Bool {
+        let hadView = view != nil
         let message = session.handle(err)
         self.error = message
+        let withdrewAccess: Bool
         switch err {
-        case APIError.forbidden, APIError.unauthenticated:
-            clearTaskPresentation()
-            unavailable = .accessDenied(message)
-            return false
+        case APIError.unauthenticated:
+            withdrewAccess = true
+        case APIError.server:
+            withdrewAccess = hadView && session.offlineStore?.cached("/tasks/\(taskId)") == nil
         default:
-            return true
+            withdrewAccess = false
         }
+        if withdrewAccess {
+            clearTaskPresentation()
+            accessDenied = true
+            return false
+        }
+        return true
     }
 
     private func clearTaskPresentation() {
@@ -142,8 +148,8 @@ struct TaskDetailScreen: View {
         Group {
             if let view = model.view {
                 content(view)
-            } else if let unavailable = model.unavailable {
-                unavailableView(unavailable)
+            } else if model.accessDenied {
+                ContentUnavailableView("Task unavailable", systemImage: "lock.slash", description: Text(model.error ?? ""))
             } else if let error = model.error {
                 ContentUnavailableView("Not saved on this phone", systemImage: "wifi.slash", description: Text(error))
             } else {
@@ -206,20 +212,6 @@ struct TaskDetailScreen: View {
             Button("Done too") { complete(parts: "done") }
             Button("Keep as separate tasks") { complete(parts: "detach") }
             Button("No longer relevant") { complete(parts: "expire") }
-        }
-    }
-
-    @ViewBuilder
-    private func unavailableView(_ unavailable: TaskDetailScreenModel.Unavailable) -> some View {
-        switch unavailable {
-        case .accessDenied(let message):
-            ContentUnavailableView("Task unavailable", systemImage: "lock.slash", description: Text(message))
-                .accessibilityIdentifier("task-unavailable-view")
-        case .notSaved(let message):
-            ContentUnavailableView("Not saved on this phone", systemImage: "wifi.slash", description: Text(message))
-                .accessibilityIdentifier("task-not-saved-view")
-        case .serverError(let message):
-            ContentUnavailableView("Couldn't load task", systemImage: "exclamationmark.triangle", description: Text(message))
         }
     }
 
@@ -377,10 +369,7 @@ struct TaskDetailScreen: View {
 
             if let activity = v.activity, !activity.isEmpty {
                 Section("History") {
-                    ForEach(activity.reversed()) { entry in
-                        ActivityRow(entry: entry)
-                            .accessibilityIdentifier("task-history-entry")
-                    }
+                    ForEach(activity.reversed()) { entry in ActivityRow(entry: entry) }
                 }
             }
 

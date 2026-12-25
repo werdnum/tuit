@@ -459,7 +459,7 @@ struct OfflineAPITests {
         do {
             let _: TaskView = try await api.get("/tasks/id")
             Issue.record("Returned cached unauthorized task")
-        } catch APIError.forbidden { }
+        } catch APIError.server { }
         #expect(!store.offline)
         #expect(store.cached("/tasks/id") == nil)
     }
@@ -556,31 +556,6 @@ struct OfflineAPITests {
             let _: TaskView = try await api.patch("/tasks/id", EditBody(deadline: "blursday", expectedRevision: 1))
             Issue.record("Accepted an invalid date")
         } catch APIError.server(let message) { #expect(message == "Can't understand time") }
-        #expect(store.pending.isEmpty)
-    }
-
-    @Test func queuedMutationPreservesForbiddenAndNotFoundErrors() async throws {
-        let (api, store) = setup()
-        defer { store.clear(); OfflineProtocol.reply = nil }
-        try store.save(Data(taskJSON.utf8), path: "/tasks/id")
-        OfflineProtocol.reply = { _ in (403, Data(#"{"error":"forbidden","message":"Private"}"#.utf8)) }
-        do {
-            let _: TaskView = try await api.post("/tasks/id/complete", CompleteBody(expectedRevision: 1))
-            Issue.record("Expected forbidden")
-        } catch APIError.forbidden(let message) {
-            #expect(message == "Private")
-        }
-        #expect(store.pending.isEmpty)
-        #expect(store.cached("/tasks/id") == nil)
-
-        try store.save(Data(taskJSON.utf8), path: "/tasks/id")
-        OfflineProtocol.reply = { _ in (404, Data(#"{"error":"not_found","message":"No task id"}"#.utf8)) }
-        do {
-            let _: TaskView = try await api.post("/tasks/id/complete", CompleteBody(expectedRevision: 1))
-            Issue.record("Expected notFound")
-        } catch APIError.notFound(let message) {
-            #expect(message == "No task id")
-        }
         #expect(store.pending.isEmpty)
     }
 

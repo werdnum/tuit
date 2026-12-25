@@ -9,8 +9,6 @@ enum APIError: LocalizedError {
     /// Someone else changed the task first (HTTP 409). The caller reloads and shows the message.
     /// `current` is the task as the server has it now.
     case conflict(String, current: TaskItem? = nil)
-    /// HTTP 403 (access was refused or withdrawn).
-    case forbidden(String)
     /// HTTP 404 (a task is gone/hidden, or an older server lacks a newer endpoint).
     case notFound(String)
     case server(String)
@@ -22,7 +20,6 @@ enum APIError: LocalizedError {
         case .unauthenticated: "You've been signed out. Sign in again."
         case .needsChoice(let m): m
         case .conflict(let m, _): "Someone changed this first. \(m)"
-        case .forbidden(let m): m
         case .notFound(let m): m
         case .server(let m): m
         case .transport(let m): m
@@ -78,9 +75,8 @@ struct API {
                 if let problem = pending.problem {
                     if pending.conflict != nil { throw APIError.needsChoice(problem) }
                     // Refused while the person is still here to fix it: the form keeps their text.
-                    let rejectedError = store.takeRejectedError(item.id)
                     if pending.rejected == true { try store.remove(item.id) }
-                    throw rejectedError ?? APIError.server(problem)
+                    throw APIError.server(problem)
                 }
                 throw APIError.queued
             }
@@ -183,7 +179,6 @@ struct API {
             }
             let message = (try? Self.decoder.decode(APIErrorBody.self, from: data))?.message
                 ?? "Tuit said no (HTTP \(status))."
-            if status == 403 { throw APIError.forbidden(message) }
             if status == 409 {
                 throw APIError.conflict(message, current: (try? Self.decoder.decode(ConflictBody.self, from: data))?.current)
             }

@@ -34,16 +34,6 @@ const proxy = createServer(async (req, res) => {
     req.socket.destroy();
     return;
   }
-  if (mode === "forbid-tasks" && req.url?.startsWith("/api/tasks/")) {
-    res.writeHead(403, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "forbidden", message: "Access withdrawn" }));
-    return;
-  }
-  if (mode === "hide-tasks" && req.url?.startsWith("/api/tasks/")) {
-    res.writeHead(404, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "not_found", message: "No task" }));
-    return;
-  }
   try {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
