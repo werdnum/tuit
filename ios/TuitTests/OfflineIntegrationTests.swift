@@ -6,13 +6,29 @@ import Testing
 @Suite(.serialized) @MainActor
 struct OfflineIntegrationTests {
     struct Config: Decodable { var base: String; var token: String; var taskID: String }
+    private static let fixtureRequired =
+        ProcessInfo.processInfo.environment["TUIT_OFFLINE_FIXTURE_REQUIRED"] == "1"
+
     private func config() async throws -> Config? {
-        // Ordinary Xcode runs need no server; the dedicated runner makes these tests required.
-        guard let (data, _) = try? await URLSession.shared.data(from: URL(string: "http://localhost:18089/config")!) else { return nil }
+        let url = URL(string: "http://localhost:18089/config")!
+        let (data, response): (Data, URLResponse)
+        if Self.fixtureRequired {
+            (data, response) = try await URLSession.shared.data(from: url)
+        } else {
+            // Ordinary Xcode runs need no server; the dedicated runner makes these tests required.
+            guard let result = try? await URLSession.shared.data(from: url) else { return nil }
+            (data, response) = result
+        }
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw URLError(.badServerResponse)
+        }
         return try JSONDecoder().decode(Config.self, from: data)
     }
     private func mode(_ value: String) async throws {
-        _ = try await URLSession.shared.data(from: URL(string: "http://localhost:18089/mode/" + value)!)
+        let (_, response) = try await URLSession.shared.data(from: URL(string: "http://localhost:18089/mode/" + value)!)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw URLError(.badServerResponse)
+        }
     }
 
     @Test func lostCaptureResponseRelaunchAndReconnectCreateExactlyOneTask() async throws {
