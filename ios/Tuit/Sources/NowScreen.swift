@@ -78,6 +78,22 @@ final class NowScreenModel {
         limit += NowScreen.pageSize
         await load(session: session)
     }
+
+    func appear(session: Session, navigation: AppNavigation) async {
+        var rejectedLinkedArea = false
+        if let linkedArea = navigation.nowArea, area != linkedArea {
+            rejectedLinkedArea = !selectArea(linkedArea, session: session, navigation: navigation)
+        }
+        if rejectedLinkedArea {
+            let fallbackError = error
+            if now == nil {
+                await load(session: session)
+                if error == nil { error = fallbackError }
+            }
+            return
+        }
+        await load(session: session)
+    }
 }
 
 /// Today's short list, anything urgent, what's new since the list was made, and then everything
@@ -119,11 +135,7 @@ struct NowScreen: View {
         .refreshable { await load() }
         .errorBanner($model.error)
         .task {
-            if let linkedArea = navigation.nowArea, model.area != linkedArea {
-                model.area = linkedArea
-                model.limit = Self.pageSize
-            }
-            await load()
+            await model.appear(session: session, navigation: navigation)
         }
         .onChange(of: navigation.nowArea) { _, linkedArea in
             guard model.area != linkedArea else { return }

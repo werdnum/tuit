@@ -682,4 +682,36 @@ struct NowScreenTests {
         #expect(f.model.now?.also.map(\.id) == ["b-1"])
         #expect(f.widgetStore.load(area: "b")?.now?.also.map(\.id) == ["b-1"])
     }
+
+    @Test func offlineLinkedAreaOnAppearPreservesCachedResultsAndShowsError() async throws {
+        let f = makeFixture()
+        defer { f.cleanup() }
+
+        let cachedAll = makeNow(area: nil, taskIDs: ["cached-all"])
+        let cachedA = makeNow(area: "a", taskIDs: ["cached-a"])
+        try f.store.save(encodeNow(cachedAll), path: "/now", query: [:])
+        try f.store.save(encodeNow(cachedA), path: "/now", query: ["area": "a"])
+        f.store.setOffline(true)
+
+        // Initial appear with an uncached linked area offline falls back to cached All while keeping the error.
+        f.navigation.nowArea = "uncached"
+        await f.model.appear(session: f.session, navigation: f.navigation)
+        #expect(f.model.area == nil)
+        #expect(f.navigation.nowArea == nil)
+        #expect(f.model.now?.also.map(\.id) == ["cached-all"])
+        #expect(f.model.error == "This area's Now view hasn't been saved yet. Use Tasks to browse saved tasks offline.")
+
+        // Switching to cached A and then reappearing with an uncached linked area keeps A displayed and error visible.
+        #expect(f.model.selectArea("a", session: f.session, navigation: f.navigation))
+        await f.model.load(session: f.session)
+        #expect(f.model.now?.also.map(\.id) == ["cached-a"])
+        #expect(f.model.error == nil)
+
+        f.navigation.nowArea = "uncached"
+        await f.model.appear(session: f.session, navigation: f.navigation)
+        #expect(f.model.area == "a")
+        #expect(f.navigation.nowArea == "a")
+        #expect(f.model.now?.also.map(\.id) == ["cached-a"])
+        #expect(f.model.error == "This area's Now view hasn't been saved yet. Use Tasks to browse saved tasks offline.")
+    }
 }
