@@ -144,12 +144,15 @@ export function parseMoment(input: string, now: Date): Moment {
 export function toMoment(v: Moment | string | null | undefined, now: Date): Moment | null {
   if (v === null || v === undefined || v === "") return null;
   if (typeof v === "string") return parseMoment(v, now);
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(isDate(v) ? v.date : v.at)?.[0];
+  const impossible = day !== undefined && !parseDayWord(day, local(now));
   if (isDate(v)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(v.date)) throw new ValidationError(`Bad date "${v.date}"`);
+    if (day !== v.date || impossible) throw new ValidationError(`Bad date "${v.date}"`);
     return v;
   }
   const d = new Date(v.at);
-  if (Number.isNaN(d.getTime())) throw new ValidationError(`Bad instant "${v.at}"`);
+  // Date alone would roll 30 February over into March.
+  if (Number.isNaN(d.getTime()) || impossible) throw new ValidationError(`Bad instant "${v.at}"`);
   return { at: d.toISOString() };
 }
 

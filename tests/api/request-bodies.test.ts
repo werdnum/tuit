@@ -132,3 +132,27 @@ test("every endpoint that reads a body refuses a truncated one", async () => {
   expect(await alex.get(t)).toEqual(before);
   expect((await alex.get("/api/tasks")).tasks).toHaveLength(1);
 });
+
+test.each([
+  { date: "2026-02-30" },
+  { date: "2027-02-29" },
+  { at: "2026-02-30T09:00:00+11:00" },
+  "2026-02-30",
+])("%j is refused as a date and changes nothing", async (deadline) => {
+  const { task } = await alex.post("/api/tasks", { title: "Renew the rego" });
+
+  const r = await alex.call("PATCH", `/api/tasks/${task.id}`, { deadline });
+
+  expect(r).toMatchObject({ status: 400, json: { error: "invalid" } });
+  expect((await alex.get(`/api/tasks/${task.id}`)).task).toEqual(task);
+});
+
+test.each([
+  [{ date: "2028-02-29" }, { date: "2028-02-29" }],
+  ["2028-02-29", { date: "2028-02-29" }],
+  [{ at: "2028-02-29T09:00:00+11:00" }, { at: "2028-02-28T22:00:00.000Z" }],
+])("the leap day %j is kept", async (deadline, stored) => {
+  const { task } = await alex.post("/api/tasks", { title: "Leap day party", deadline });
+
+  expect(task.deadline).toEqual(stored);
+});
