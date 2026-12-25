@@ -94,3 +94,11 @@ export async function createDatabase(adminUrl: string): Promise<string> {
   u.pathname = `/${name}`;
   return u.href;
 }
+
+/** Drops one database made by createDatabase, closing any connection still open to it. */
+export async function dropDatabase(adminUrl: string, dbUrl: string): Promise<void> {
+  const c = new pg.Client(adminUrl);
+  await c.connect();
+  await c.query(`DROP DATABASE IF EXISTS ${new URL(dbUrl).pathname.slice(1)} WITH (FORCE)`);
+  await c.end();
+}
