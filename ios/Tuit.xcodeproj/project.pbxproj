@@ -54,6 +54,7 @@
 		A0DAE0EE057EF6DB0CFF35BC /* ModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6FDDF7DA019D9268DE2F26F /* ModelTests.swift */; };
 		A127111F28F860D00B44120E /* TuistAssets+Tuit.swift in Sources */ = {isa = PBXBuildFile; fileRef = E133198F95B22AC7181A78DF /* TuistAssets+Tuit.swift */; };
 		A37D9A11480B4A217DDE27FD /* TuistAssets+TuitWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43D48D929526AE7004E55151 /* TuistAssets+TuitWidgets.swift */; };
+		A5C186A96215F8D4522CB8DA /* TaskDetailScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09A3CBADC8F4A01AFEE3A489 /* TaskDetailScreenTests.swift */; };
 		A749FFC4B3A7DB7AC1570EAF /* OfflineChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DB1A82619DA41860E993710 /* OfflineChanges.swift */; };
 		A86FD2BAAD54D69C60623BCA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E718C47398DEF93FFF908F12 /* Assets.xcassets */; };
 		A88E5A81E3BE150BDF15DEAD /* TasksScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A160032DA9AEF184ADA87852 /* TasksScreen.swift */; };
@@ -215,6 +216,7 @@
 		03F3D2FD310F42161F708B92 /* OfflineIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineIntegrationTests.swift; sourceTree = "<group>"; };
 		0560A56BBE3EB4162CC0DAC9 /* TuistBundle+TuitWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TuistBundle+TuitWidgets.swift"; sourceTree = "<group>"; };
 		06F87DF40E3A4878EBEDCB98 /* TuistBundle+Tuit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TuistBundle+Tuit.swift"; sourceTree = "<group>"; };
+		09A3CBADC8F4A01AFEE3A489 /* TaskDetailScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskDetailScreenTests.swift; sourceTree = "<group>"; };
 		09FD613179656F1A1C87605B /* WatchSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSessionManager.swift; sourceTree = "<group>"; };
 		15B17092B78BF01F47DF5065 /* CaptureIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureIntent.swift; sourceTree = "<group>"; };
 		18EA8AA85EC1B3D6BC84FD5C /* TuitWatchWidgets-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "TuitWatchWidgets-Info.plist"; sourceTree = "<group>"; };
@@ -351,6 +353,7 @@
 				03F3D2FD310F42161F708B92 /* OfflineIntegrationTests.swift */,
 				44DA81DFA484E90D122B8FE8 /* OfflineMergeTests.swift */,
 				8D4C53A3FCB893D3D0ADBE8B /* OfflineTests.swift */,
+				09A3CBADC8F4A01AFEE3A489 /* TaskDetailScreenTests.swift */,
 				9288C248C6917F14E793F979 /* WidgetTests.swift */,
 			);
 			path = TuitTests;
@@ -853,6 +856,7 @@
 				B3F6299C7F7DC3996C8AF3C2 /* OfflineIntegrationTests.swift in Sources */,
 				599C4C3023D43793874A2F44 /* OfflineMergeTests.swift in Sources */,
 				1139D649F5A2A478896E06F2 /* OfflineTests.swift in Sources */,
+				A5C186A96215F8D4522CB8DA /* TaskDetailScreenTests.swift in Sources */,
 				D0777D94563D1A53B67FB53E /* WidgetTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
