@@ -1,6 +1,6 @@
 import type { Database } from "../db/db.ts";
 import { ValidationError } from "./errors.ts";
-import { visibleSql } from "./tasks.ts";
+import { hideLinks, visibleSql } from "./tasks.ts";
 import { type Actor, actorFromColumns, type Principal } from "./types.ts";
 
 const VISIBLE_EVENT = `((e.task_id IS NOT NULL AND ${visibleSql("t", 1)})
@@ -57,6 +57,7 @@ export async function listChanges(
      LIMIT $3`,
     [p.userId, afterSeq, Math.min(Math.max(limit, 1), 500)],
   );
+  await hideLinks(db, p, r.rows);
   const events: FeedEvent[] = r.rows.map((row) => ({
     seq: row.seq,
     type: row.type,

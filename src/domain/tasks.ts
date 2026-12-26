@@ -86,6 +86,47 @@ export function visibleSql(alias: string, param: number): string {
 }
 
 /**
+ * Every column of task alias `t`, for a row the principal is shown: a shared task's parent or
+ * merge target may be private, so its id is null unless the principal may see that task. (pg
+ * keeps the last column of a repeated name.) Never select this for a row that is written back:
+ * it would erase the hidden link. `$n` must bind principal.userId.
+ */
+export function shownTaskSql(alias: string, param: number): string {
+  const link = (col: string) =>
+    `(SELECT l.id FROM tasks l WHERE l.id = ${alias}.${col} AND ${visibleSql("l", param)}) AS ${col}`;
+  return `${alias}.*, ${link("parent_id")}, ${link("merged_into")}`;
+}
+
+/**
+ * The same for the `data` of activity and feed rows, which records those ids when a task is
+ * merged or changes parent: null out the ones naming a task the principal may not see.
+ */
+export async function hideLinks(
+  db: Database,
+  p: Principal,
+  rows: pg.QueryResultRow[],
+): Promise<void> {
+  const links = rows
+    .flatMap(({ data }) => {
+      const changes = data.changes as { parent_id?: Record<string, unknown> } | undefined;
+      const parent = changes?.parent_id ?? {};
+      return [
+        { holder: data, key: "merged_into" },
+        { holder: parent, key: "from" },
+        { holder: parent, key: "to" },
+      ];
+    })
+    .filter(({ holder, key }) => holder[key]);
+  if (!links.length) return;
+  const r = await db.query<{ id: string }>(
+    `SELECT id FROM tasks t WHERE id = ANY($1::text[]) AND ${visibleSql("t", 2)}`,
+    [links.map(({ holder, key }) => holder[key]), p.userId],
+  );
+  const visible = new Set<unknown>(r.rows.map((row) => row.id));
+  for (const { holder, key } of links) if (!visible.has(holder[key])) holder[key] = null;
+}
+
+/**
  * SQL select item `claim_priority`: the rank of the priority the person an agent acts for
  * (bound as `$n`) gave task alias `t`, P1 when they gave none. Agents claim in this order. A
  * subquery rather than a join, so a FOR UPDATE alongside it locks only the task row.
@@ -475,6 +516,10 @@ export class TaskService {
     );
     if (t.parent_id) {
       if (t.parent_id === t.id) throw new ValidationError("A task can't be part of itself");
+      if (t.recurrence) throw new ValidationError("A routine can't be part of another task");
+      if (!opts.parentChanged && !(await this.shownTask(c, p, t.id)).parent_id) {
+        throw new ValidationError("This task is part of another task that you can't see");
+      }
       const parent = await this.visibleTask(c, p, t.parent_id);
       if (parent.parent_id) {
         throw new ValidationError(
@@ -485,7 +530,6 @@ export class TaskService {
         throw new ValidationError("This task has parts of its own, so it can't be a part");
       }
       if (parent.recurrence) throw new ValidationError("A routine can't have parts");
-      if (t.recurrence) throw new ValidationError("A routine can't be part of another task");
       if (parent.visibility === "household" && t.visibility === "private") {
         throw new ValidationError(
           "A household task can't have a private part: it would reveal that task",
@@ -631,7 +675,7 @@ export class TaskService {
     if (expectedRevision !== undefined && expectedRevision !== t.revision && !settled?.(t)) {
       throw new ConflictError(
         `Task ${id} changed since revision ${expectedRevision} (now ${t.revision}). Re-read it and retry.`,
-        t,
+        await this.shownTask(c, p, id),
       );
     }
     return t;
@@ -720,10 +764,14 @@ export class TaskService {
 
   async get(p: Principal, id: string): Promise<Task> {
     await this.beforeAccess();
-    const r = await this.db.query(`SELECT * FROM tasks t WHERE id = $1 AND ${visibleSql("t", 2)}`, [
-      id,
-      p.userId,
-    ]);
+    return this.shownTask(this.db, p, id);
+  }
+
+  private async shownTask(c: Pick<Database, "query">, p: Principal, id: string): Promise<Task> {
+    const r = await c.query(
+      `SELECT ${shownTaskSql("t", 2)} FROM tasks t WHERE id = $1 AND ${visibleSql("t", 2)}`,
+      [id, p.userId],
+    );
     if (!r.rows[0]) throw new NotFoundError(`No task ${id}`);
     return taskFromRow(r.rows[0]);
   }
@@ -735,6 +783,7 @@ export class TaskService {
        WHERE a.task_id = $1 AND ${visibleSql("t", 2)} ORDER BY a.happened_at, a.id`,
       [id, p.userId],
     );
+    await hideLinks(this.db, p, r.rows);
     return r.rows.map(activityFromRow);
   }
 
@@ -1423,13 +1472,15 @@ export class TaskService {
         return { source, target };
       }
       if (source.merged_into !== null) {
+        const current = await this.shownTask(c, p, source.id);
         throw new ConflictError(
-          `"${source.title}" was already merged into ${source.merged_into}. Reopen it before merging elsewhere.`,
-          source,
+          `"${source.title}" was already merged into ${current.merged_into ?? "another task"}. Reopen it before merging elsewhere.`,
+          current,
         );
       }
       if (CLOSED_STATES.includes(target.state)) {
-        const via = target.merged_into ? ` (merged into ${target.merged_into})` : "";
+        const { merged_into } = await this.shownTask(c, p, target.id);
+        const via = merged_into ? ` (merged into ${merged_into})` : "";
         throw new ValidationError(
           `Can't merge into "${target.title}": it is ${target.state}${via}. Reopen it or merge into an active task.`,
         );
@@ -1472,10 +1523,11 @@ export class TaskService {
       if (input.next_action !== undefined) target.next_action = input.next_action;
 
       const from = source.state;
-      const hideTargetName = target.visibility === "private" && source.visibility === "household";
-      const closeReason = hideTargetName
-        ? "Merged into another task"
-        : `Merged into ${target.id} (${target.title})`;
+      // Even for a private source: it can be made household later, and its history goes with it.
+      const closeReason =
+        target.visibility === "private"
+          ? "Merged into another task"
+          : `Merged into ${target.id} (${target.title})`;
       source.state = "expired";
       source.merged_into = target.id;
       source.close_reason = closeReason;
@@ -1755,13 +1807,15 @@ export class TaskService {
        LIMIT ${param(limit + 1)}`,
       values,
     );
-    const entries = r.rows.slice(0, limit).map(activityFromRow);
+    const page = r.rows.slice(0, limit);
+    await hideLinks(this.db, p, page);
+    const entries = page.map(activityFromRow);
     const ids = [...new Set(entries.map((e) => e.task_id))];
     const tr = ids.length
-      ? await this.db.query(`SELECT * FROM tasks t WHERE id = ANY($2) AND ${visibleSql("t", 1)}`, [
-          p.userId,
-          ids,
-        ])
+      ? await this.db.query(
+          `SELECT ${shownTaskSql("t", 1)} FROM tasks t WHERE id = ANY($2) AND ${visibleSql("t", 1)}`,
+          [p.userId, ids],
+        )
       : { rows: [] };
     const tasks = new Map<string, Task>(tr.rows.map((row) => [row.id, taskFromRow(row)]));
     return {
@@ -1829,7 +1883,7 @@ export class TaskService {
     }
     const limitSql = Number.isFinite(limit) ? `LIMIT ${param(limit)}` : "";
     const r = await this.db.query(
-      `SELECT t.*, ${openPartsSql("t")}, ${parentSql("t", 1)} FROM tasks t
+      `SELECT ${shownTaskSql("t", 1)}, ${openPartsSql("t")}, ${parentSql("t", 1)} FROM tasks t
        WHERE ${where.join(" AND ")}
        ORDER BY (state IN ('open','waiting')) DESC, updated_at DESC
        ${limitSql}`,
@@ -1855,7 +1909,7 @@ export class TaskService {
   async parts(p: Principal, id: string): Promise<Task[]> {
     await this.beforeAccess();
     const r = await this.db.query(
-      `SELECT * FROM tasks t WHERE parent_id = $1 AND ${visibleSql("t", 2)}
+      `SELECT ${shownTaskSql("t", 2)} FROM tasks t WHERE parent_id = $1 AND ${visibleSql("t", 2)}
        ORDER BY (state IN ('open', 'waiting')) DESC, seq`,
       [id, p.userId],
     );
@@ -1907,7 +1961,7 @@ export class TaskService {
       where.push(`external_keys ? ${param(opts.externalKey)}`);
     }
     const r = await this.db.query(
-      `SELECT t.*, ${openPartsSql("t")}, ${parentSql("t", 1)} FROM tasks t
+      `SELECT ${shownTaskSql("t", 1)}, ${openPartsSql("t")}, ${parentSql("t", 1)} FROM tasks t
        WHERE ${where.join(" AND ")}
        ORDER BY created_at`,
       values,
