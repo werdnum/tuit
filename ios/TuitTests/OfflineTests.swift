@@ -104,9 +104,9 @@ struct OfflineTests {
         // REST search includes every matching closed state regardless of this state parameter.
         try store.save(API.encoder.encode(TaskList(tasks: [waiting, done])), path: "/tasks", query: query)
         let cached = try API.decoder.decode(TaskList.self, from: #require(store.cached("/tasks", query: query)))
-        #expect(cached.inState("done").map(\.id) == [done.id])
-        #expect(cached.inState("waiting").map(\.id) == [waiting.id])
-        #expect(cached.inState("active").map(\.id) == [waiting.id])
+        #expect(cached.matching(state: "done", area: nil).map(\.id) == [done.id])
+        #expect(cached.matching(state: "waiting", area: nil).map(\.id) == [waiting.id])
+        #expect(cached.matching(state: "active", area: nil).map(\.id) == [waiting.id])
     }
 
     @Test func mutationAcknowledgementRetainsDownloadedHistory() async throws {
