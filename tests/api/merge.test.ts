@@ -1,6 +1,7 @@
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type Api, TestServer } from "../harness/server.ts";
+import { Mcp } from "../mcp/client.ts";
 
 let server: TestServer;
 let alex: Api;
@@ -306,6 +307,36 @@ describe("merge", () => {
     expect(seenBySam.merged_into_task).toBeNull();
     expect(seenBySam.task.close_reason).toBe("Merged into another task");
     expect(JSON.stringify(seenBySam)).not.toContain("Private secret");
+    expect(seenBySam.task.merged_into).toBeNull();
+    const samMcp = await Mcp.connect(server.url, await server.mintToken("sam", "helper"));
+    try {
+      for (const seen of [
+        seenBySam,
+        await sam.get("/api/tasks?state=all"),
+        await sam.get("/api/tasks?q=Public"),
+        await sam.get("/api/changes?limit=500"),
+        await sam.call("POST", `/api/tasks/${a}/merge`, { into: householdWaiter }),
+        await sam.call("POST", `/api/tasks/${householdWaiter}/merge`, { into: a }),
+        await sam.call("PATCH", `/api/tasks/${a}`, { title: "x", expected_revision: 1 }),
+        await samMcp.call("get_task", { task_id: a, include_system: true }),
+        await samMcp.call("get_changes", { limit: 500 }),
+      ]) {
+        expect(JSON.stringify(seen)).toContain("Public task");
+        expect(JSON.stringify(seen)).not.toContain(priv);
+      }
+    } finally {
+      await samMcp.close();
+    }
+
+    // Alex still sees the link, in the task, its history and the feed, and can repeat the merge.
+    const seenByAlex = await alex.get(`/api/tasks/${a}`);
+    expect(seenByAlex.task.merged_into).toBe(priv);
+    expect(seenByAlex.merged_into_task.title).toBe("Private secret");
+    expect(seenByAlex.activity.at(-1).data.merged_into).toBe(priv);
+    const alexFeed = (await alex.get("/api/changes?limit=500")).events;
+    expect(alexFeed.some((e: any) => e.data.merged_into === priv)).toBe(true);
+    await alex.post(`/api/tasks/${a}/merge`, { into: priv });
+    expect((await alex.get(`/api/tasks/${a}`)).task.revision).toBe(seenByAlex.task.revision);
 
     const hhWaiterSeenBySam = await sam.get(`/api/tasks/${householdWaiter}`);
     expect(hhWaiterSeenBySam.task.state).toBe("open");
@@ -317,5 +348,23 @@ describe("merge", () => {
     const privWaiter = (await alex.get(`/api/tasks/${privateWaiter}`)).task;
     expect(privWaiter.state).toBe("waiting");
     expect(privWaiter.waiting.task_id).toBe(priv);
+
+    // Sam changing the shared task keeps the hidden link; reopening it still clears it.
+    await sam.patch(`/api/tasks/${a}`, { brief: "Seen" });
+    expect((await alex.get(`/api/tasks/${a}`)).task.merged_into).toBe(priv);
+    await sam.post(`/api/tasks/${a}/reopen`, {});
+    expect((await alex.get(`/api/tasks/${a}`)).task.merged_into).toBeNull();
+  });
+
+  test("a private task merged into a private one doesn't name it once made household", async () => {
+    const dup = await add(alex, "Gift idea", { visibility: "private" });
+    const priv = await add(alex, "Private secret", { visibility: "private" });
+    await alex.post(`/api/tasks/${dup}/merge`, { into: priv });
+    await alex.patch(`/api/tasks/${dup}`, { visibility: "household" });
+
+    const seen = JSON.stringify(await sam.get(`/api/tasks/${dup}`));
+    expect(seen).not.toContain(priv);
+    expect(seen).not.toContain("Private secret");
+    expect((await alex.get(`/api/tasks/${dup}`)).merged_into_task.title).toBe("Private secret");
   });
 });

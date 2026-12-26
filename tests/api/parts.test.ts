@@ -149,6 +149,44 @@ describe("parts", () => {
     );
     expect(JSON.stringify(samNow)).not.toContain("birthday");
     expect((await alex.get(`/api/tasks/${shared}`)).part_of.title).toBe("Sam's birthday sorted");
+
+    // Nor its id: in the task, lists, Now, a stale edit, or a change the parent rules out.
+    const routine = await sam.call("PATCH", `/api/tasks/${shared}`, {
+      recurrence: { mode: "after_completion", every_days: 3 },
+    });
+    expect(routine.status).toBe(400);
+    for (const view of [
+      seen,
+      samNow,
+      routine,
+      await sam.get("/api/tasks?state=all"),
+      await sam.get("/api/tasks?q=restaurant"),
+      await sam.call("PATCH", `/api/tasks/${shared}`, { title: "x", expected_revision: 99 }),
+    ]) {
+      expect(JSON.stringify(view)).not.toContain(gift);
+    }
+    expect(seen.task.parent_id).toBeNull();
+
+    // Sam's own edit leaves the hidden link in place for Alex.
+    await sam.patch(`/api/tasks/${shared}`, { brief: "Table for four" });
+    expect((await alex.get(`/api/tasks/${shared}`)).task.parent_id).toBe(gift);
+
+    // Detaching it records the parent in its history, which only Alex may read.
+    await alex.patch(`/api/tasks/${shared}`, { parent_id: null });
+    const moved = (view: any) => view.activity.at(-1).data.changes.parent_id;
+    expect(moved(await alex.get(`/api/tasks/${shared}`))).toEqual({ from: gift, to: null });
+    expect(moved(await sam.get(`/api/tasks/${shared}`))).toEqual({ from: null, to: null });
+  });
+
+  test("the owner of a part under someone else's private task isn't told which task", async () => {
+    const shared = await add(sam, "book a restaurant");
+    const gift = await add(alex, "Sam's birthday sorted", { visibility: "private" });
+    await alex.patch(`/api/tasks/${shared}`, { parent_id: gift });
+
+    const refused = await sam.call("PATCH", `/api/tasks/${shared}`, { visibility: "private" });
+    expect(refused.status).toBe(400);
+    expect(refused.json.message).toMatch(/part of another task that you can't see/);
+    expect(JSON.stringify(refused)).not.toContain(gift);
   });
 
   test("closing a private parent leaves no trace of it in a household part's history", async () => {

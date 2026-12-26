@@ -7,6 +7,7 @@ import {
   newId,
   openPartsSql,
   parentSql,
+  shownTaskSql,
   type TaskService,
   type UserInfo,
   visibleSql,
@@ -348,7 +349,7 @@ export class Board {
 
   async assessments(p: Principal, now: Date): Promise<Assessment[]> {
     const r = await this.db.query(
-      `SELECT t.*, a.snoozed_until AS att_snoozed_until, a.priority AS att_priority,
+      `SELECT ${shownTaskSql("t", 1)}, a.snoozed_until AS att_snoozed_until, a.priority AS att_priority,
          ${openPartsSql("t")}, ${parentSql("t", 1)}
        FROM tasks t LEFT JOIN attention a ON a.task_id = t.id AND a.user_id = $1::text
        WHERE t.state IN ('open', 'waiting') AND ${visibleSql("t", 1)}`,
@@ -628,7 +629,7 @@ export class Board {
     const finished = new Map<string, Task>();
     if (missing.length) {
       const r = await this.db.query(
-        `SELECT * FROM tasks t WHERE id = ANY($2) AND ${visibleSql("t", 1)}`,
+        `SELECT ${shownTaskSql("t", 1)} FROM tasks t WHERE id = ANY($2) AND ${visibleSql("t", 1)}`,
         [p.userId, missing],
       );
       for (const row of r.rows) {
