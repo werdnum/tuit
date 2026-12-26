@@ -413,7 +413,6 @@ struct NowScreen: View {
 }
 
 struct TaskRow: View {
-    @Environment(Session.self) private var session
     let item: QueueItem
     var done = false
 
@@ -517,11 +516,7 @@ struct AreaChips: View {
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
                         }
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(activeMoreArea != nil ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: Capsule())
-                        .foregroundStyle(activeMoreArea != nil ? .white : .primary)
+                        .filterChipStyle(selected: activeMoreArea != nil)
                     }
                     .accessibilityIdentifier("area-chip-more")
                 }
@@ -533,13 +528,19 @@ struct AreaChips: View {
     private func chip(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: Capsule())
-                .foregroundStyle(on ? .white : .primary)
+                .filterChipStyle(selected: on)
         }
         .buttonStyle(.plain)
+    }
+}
+
+extension View {
+    func filterChipStyle(selected: Bool, unselectedForeground: Color = .primary) -> some View {
+        font(.subheadline.weight(.medium))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: Capsule())
+            .foregroundStyle(selected ? .white : unselectedForeground)
     }
 }
 
@@ -605,16 +606,14 @@ struct CaptureField: View {
         }
         do {
             let _: TaskView = try await api.post("/tasks", CaptureBody(title: title))
-            onAccepted()
-            await onAdded()
-            return (true, nil)
         } catch APIError.queued {
-            onAccepted()
-            await onAdded()
-            return (true, nil)
+            // Queued offline saves are accepted just like an immediate save.
         } catch {
             return (false, session.handle(error))
         }
+        onAccepted()
+        await onAdded()
+        return (true, nil)
     }
 
     private func add() async {

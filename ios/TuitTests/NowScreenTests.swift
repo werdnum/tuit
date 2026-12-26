@@ -722,4 +722,45 @@ struct NowScreenTests {
         #expect(f.model.now?.also.map(\.id) == ["cached-a"])
         #expect(f.model.error == "This area's Now view hasn't been saved yet. Use Tasks to browse saved tasks offline.")
     }
+
+    @Test func captureSubmitRunsCallbacksOnceInOrderOnImmediateAndQueuedSuccessAndNeverOnFailure() async throws {
+        let f = makeFixture()
+        defer { f.cleanup() }
+
+        let createdData = try encodeTaskView(id: "cap-ok", title: "Item", area: nil)
+        NowScreenTransport.setHandler { _ in (201, createdData) }
+
+        var events: [String] = []
+        func run(_ text: String) async -> (sent: Bool, error: String?) {
+            events.removeAll()
+            return await CaptureField.submit(
+                rawText: text,
+                area: nil,
+                session: f.session,
+                onAccepted: { events.append("accepted") },
+                onAdded: { events.append("added") }
+            )
+        }
+
+        let normal = await run("Immediate item")
+        #expect(normal.sent && normal.error == nil)
+        #expect(events == ["accepted", "added"])
+
+        f.store.setOffline(true)
+        let queued = await run("Queued item")
+        #expect(queued.sent && queued.error == nil)
+        #expect(events == ["accepted", "added"])
+
+        f.store.setOffline(false)
+        NowScreenTransport.setHandler { _ in
+            (400, Data(#"{"error":"invalid","message":"Title rejected"}"#.utf8))
+        }
+        let failed = await run("Rejected item")
+        #expect(!failed.sent && failed.error == "Title rejected")
+        #expect(events.isEmpty)
+
+        let blank = await run("  \n ")
+        #expect(!blank.sent && blank.error == nil)
+        #expect(events.isEmpty)
+    }
 }

@@ -279,11 +279,7 @@ struct StateChips: View {
                     let on = selected == state
                     Button { onSelect(state) } label: {
                         Text(state.label)
-                            .font(.subheadline.weight(.medium))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: Capsule())
-                            .foregroundStyle(on ? .white : .primary)
+                            .filterChipStyle(selected: on)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("state-chip-\(state.rawValue)")
@@ -349,11 +345,7 @@ struct BrowseAreaChips: View {
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
                         }
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(activeMoreCount > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: Capsule())
-                        .foregroundStyle(activeMoreCount > 0 ? .white : .primary)
+                        .filterChipStyle(selected: activeMoreCount > 0)
                     }
                     .accessibilityIdentifier("area-chip-more")
                 }
@@ -374,11 +366,7 @@ struct BrowseAreaChips: View {
     private func chip(_ label: String, on: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: Capsule())
-                .foregroundStyle(on ? .white : .secondary)
+                .filterChipStyle(selected: on, unselectedForeground: .secondary)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(id)
