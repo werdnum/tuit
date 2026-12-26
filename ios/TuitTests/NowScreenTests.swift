@@ -722,4 +722,87 @@ struct NowScreenTests {
         #expect(f.model.now?.also.map(\.id) == ["cached-a"])
         #expect(f.model.error == "This area's Now view hasn't been saved yet. Use Tasks to browse saved tasks offline.")
     }
+
+    @Test func captureSubmitRunsCallbacksOnceInOrderOnImmediateAndQueuedSuccessAndNeverOnFailure() async throws {
+        let f = makeFixture()
+        defer { f.cleanup() }
+
+        let cachedA = makeNow(area: "a", taskIDs: ["cached-a"])
+        try f.store.save(encodeNow(cachedA), path: "/now", query: ["area": "a"])
+
+        let sentTitles = LockedArray<String>()
+        let createdData = try encodeTaskView(id: "cap-ok", title: "Immediate item", area: "b")
+
+        NowScreenTransport.setHandler { req in
+            if req.url?.path == "/api/tasks", req.httpMethod == "POST" {
+                if let body = Self.requestBody(req),
+                   let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                   let title = json["title"] as? String {
+                    sentTitles.append(title)
+                }
+                return (201, createdData)
+            }
+            return (404, Data())
+        }
+
+        // Normal online success: tags selected area #b and runs onAccepted then onAdded once.
+        #expect(f.model.selectArea("b", session: f.session, navigation: f.navigation))
+        var events: [String] = []
+        let normal = await CaptureField.submit(
+            rawText: "Immediate item",
+            area: f.model.area,
+            session: f.session,
+            onAccepted: { events.append("accepted") },
+            onAdded: { events.append("added") }
+        )
+        #expect(normal.sent)
+        #expect(normal.error == nil)
+        #expect(events == ["accepted", "added"])
+        #expect(sentTitles.values == ["Immediate item #b"])
+
+        // Queued offline save: tags selected area #a and runs onAccepted then onAdded once.
+        f.store.setOffline(true)
+        #expect(f.model.selectArea("a", session: f.session, navigation: f.navigation))
+        events.removeAll()
+        let queued = await CaptureField.submit(
+            rawText: "Queued item",
+            area: f.model.area,
+            session: f.session,
+            onAccepted: { events.append("accepted") },
+            onAdded: { events.append("added") }
+        )
+        #expect(queued.sent)
+        #expect(queued.error == nil)
+        #expect(events == ["accepted", "added"])
+        #expect(f.store.pending.count == 1)
+        #expect(f.store.pending.first?.json["title"] as? String == "Queued item #a")
+
+        // Failure (server error and blank input): never runs callbacks.
+        f.store.setOffline(false)
+        NowScreenTransport.setHandler { _ in
+            (400, Data(#"{"error":"invalid","message":"Title rejected"}"#.utf8))
+        }
+        events.removeAll()
+        let failed = await CaptureField.submit(
+            rawText: "Rejected item",
+            area: f.model.area,
+            session: f.session,
+            onAccepted: { events.append("accepted") },
+            onAdded: { events.append("added") }
+        )
+        #expect(!failed.sent)
+        #expect(failed.error == "Title rejected")
+        #expect(events.isEmpty)
+
+        let blank = await CaptureField.submit(
+            rawText: "  \n ",
+            area: f.model.area,
+            session: f.session,
+            onAccepted: { events.append("accepted") },
+            onAdded: { events.append("added") }
+        )
+        #expect(!blank.sent)
+        #expect(blank.error == nil)
+        #expect(events.isEmpty)
+    }
 }
