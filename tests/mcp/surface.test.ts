@@ -110,7 +110,47 @@ test("a checkpoint without next_actor fails and names the missing field", async 
 });
 
 test("the server instructions tell the agent who it acts for", async () => {
-  expect(claude.client.getInstructions()).toMatch(/agent:claude acting for Alex/);
+  const instructions = claude.client.getInstructions();
+
+  expect(instructions).toMatch(/You are agent:claude acting for Alex/);
+  expect(instructions).toContain("yourself as agent:claude to keep it");
+});
+
+test("the server instructions describe a personal caller as the person, not an agent", async () => {
+  const personal = await Mcp.connect(server.url, await server.mintPersonalToken("alex"));
+  const instructions = personal.client.getInstructions();
+  await personal.close();
+
+  expect(instructions).toContain('You are acting as Alex (user id "alex")');
+  expect(instructions).toContain('yourself as "me" to keep it');
+  expect(instructions).not.toMatch(/agent:null|yourself as agent:/);
+});
+
+test("the server instructions describe a display credential as read-only", async () => {
+  const display = await Mcp.connect(server.url, await server.mintDisplayToken("alex"));
+  const instructions = display.client.getInstructions();
+  await display.close();
+
+  expect(instructions).toContain("You hold a household display credential: read-only");
+  expect(instructions).toContain("yourself as agent:<name> to keep it");
+});
+
+test("activity entries leave out empty data and the task's own id", async () => {
+  const { task } = await claude.call("create_task", { title: "Find a pool fence repairer" });
+  await claude.call("checkpoint", {
+    task_id: task.id,
+    note: "Found two candidates",
+    next_actor: "me",
+  });
+
+  const { activity } = await claude.call("get_task", { task_id: task.id });
+
+  const note = activity.find((a: { body?: string }) => a.body === "Found two candidates");
+  expect(note).toBeDefined();
+  for (const entry of activity) {
+    expect(entry).not.toHaveProperty("task_id");
+    expect(entry.data).not.toEqual({});
+  }
 });
 
 test("brief and note fields tell agents they are Markdown and how to collapse long material", async () => {

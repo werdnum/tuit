@@ -92,9 +92,12 @@ const momentDescription =
 
 function instructions(p: Principal, users: UserInfo[]): string {
   const me = p.userId ? users.find((u) => u.id === p.userId) : null;
-  const who = me
-    ? `You are agent:${p.agent} acting for ${me.name} (user id "${me.id}"). "me" means ${me.name}.`
-    : "You hold a household display credential: read-only, household items only.";
+  const who = !me
+    ? "You hold a household display credential: read-only, household items only."
+    : p.agent
+      ? `You are agent:${p.agent} acting for ${me.name} (user id "${me.id}"). "me" means ${me.name}.`
+      : `You are acting as ${me.name} (user id "${me.id}"), not as a named agent. "me" means ${me.name}.`;
+  const self = me && !p.agent ? '"me"' : `agent:${p.agent ?? "<name>"}`;
   return `Household task tracker for unfinished business. ${who}
 Household user ids: ${users.map((u) => u.id).join(", ")}. Timezone: ${ZONE}.
 
@@ -110,7 +113,7 @@ Model
 - Priority is per person: P0, P1 (default) or P2. Order is banded: every P0 task sorts before every P1, and P1 before P2; dates sort only inside a band. Urgent items (a deadline within 48 hours) show whatever their priority. Set priority (set_priority) only when the person says so, never on your own judgement, and don't invent a deadline to make something sort first.
 
 How to work
-- checkpoint is how you record progress: one call appends a note AND sets brief / next_action / next_actor / state atomically. next_actor is required: name who acts next (yourself as agent:${p.agent ?? "<name>"} to keep it). Update the brief so the next reader (human or another agent in a later session) needs nothing else.
+- checkpoint is how you record progress: one call appends a note AND sets brief / next_action / next_actor / state atomically. next_actor is required: name who acts next (yourself as ${self} to keep it). Update the brief so the next reader (human or another agent in a later session) needs nothing else.
 - Record useful progress only ("found a repairer but they don't service our suburb"), never execution traces ("opened another page").
 - Files: Tuit keeps links, not files. Put a file somewhere the household can open it (usually Google Drive) and attach_link its share link, rather than pasting links into the brief.
 - brief and notes render as Markdown in the web and iOS apps (GitHub-flavoured: lists, checklists, tables, links; no images), mostly read on a phone. Another task's id in a brief or note links to it. Keep the brief short and scannable: lead with a 1-2 line status summary, separate paragraphs with blank lines, use bullet lists for findings or options instead of one dense paragraph, and wrap paths/globs/metric names/commands in backticks so * and _ don't trigger italics. Long material (research, dossiers, pasted email) goes in a note, or into a collapsed section: <details><summary>Label</summary>, blank line, Markdown, blank line, </details>.
@@ -139,7 +142,6 @@ function prune<T extends object>(o: T): Partial<T> {
   return out as Partial<T>;
 }
 
-const brief = (t: Task) => prune(t);
 /** A listing row: enough to pick a task or spot a duplicate. get_task has the rest. */
 const row = (t: Task) =>
   prune({
@@ -160,9 +162,8 @@ const row = (t: Task) =>
     recurrence: t.recurrence,
     claim: t.claim ? { agent: t.claim.agent, expires_at: t.claim.expires_at } : null,
   });
-const item = (i: QueueItem) => ({ ...prune({ ...i, task: undefined }), task: brief(i.task) });
-const entry = (a: ActivityEntry) =>
-  prune({ ...a, task_id: undefined, data: Object.keys(a.data).length ? a.data : undefined });
+const item = (i: QueueItem) => ({ ...prune({ ...i, task: undefined }), task: prune(i.task) });
+const entry = (a: ActivityEntry) => prune({ ...a, task_id: undefined });
 
 function ok(value: unknown): CallToolResult {
   const structured =
@@ -261,7 +262,7 @@ export async function buildMcpServer(
 
   const view = async (id: string, warning?: string) => {
     const v = await board.view(p, id);
-    return { task: brief(v.task), status: prune(v.status), ...(warning ? { warning } : {}) };
+    return { task: prune(v.task), status: prune(v.status), ...(warning ? { warning } : {}) };
   };
   /** The task a write returned, with the warning a write over another claim carries. */
   const written = (t: Task) => view(t.id, t.warning);
@@ -333,7 +334,7 @@ export async function buildMcpServer(
       const list = text
         ? await tasks.search(p, text, { states, limit, area, externalKey: external_key })
         : await tasks.list(p, states ?? ["open", "waiting"], { area, externalKey: external_key });
-      return { tasks: list.slice(0, limit).map(detail ? brief : row) };
+      return { tasks: list.slice(0, limit).map(detail ? prune : row) };
     },
   );
 
@@ -675,7 +676,7 @@ export async function buildMcpServer(
     const who = actorInput === null ? selfActor(p) : await tasks.resolveActor(actorInput, p);
     if (!who) throw new McpError(ErrorCode.InvalidParams, "A display token has no inbox");
     const list = await tasks.list(p, ["open", "waiting"]);
-    return { actor: who, tasks: list.filter((t) => isMe(t.next_actor, who)).map(brief) };
+    return { actor: who, tasks: list.filter((t) => isMe(t.next_actor, who)).map(prune) };
   };
   const readable = async <T>(fn: () => Promise<T>): Promise<T> => {
     try {
