@@ -296,6 +296,8 @@ export class Notifier {
     const devices = await this.devices(p);
     if (devices.length === 0)
       throw new ValidationError("No devices yet: turn notifications on first");
+    // Counted first: deliver drops devices that are gone from the list.
+    const attempted = devices.length;
     const ok = await this.deliver(userId, devices, {
       title: "Tuit",
       body: "Notifications are working on this device.",
@@ -303,7 +305,7 @@ export class Notifier {
       taskId: null,
       tag: "test",
     });
-    return { sent: ok, failed: devices.length - ok };
+    return { sent: ok, failed: attempted - ok };
   }
 
   // ---------------------------------------------------------------- dispatch
