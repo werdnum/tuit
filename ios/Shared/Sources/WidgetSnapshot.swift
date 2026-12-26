@@ -114,50 +114,18 @@ nonisolated struct WidgetNowSnapshot: Codable, Hashable, Sendable {
         now?.plan.filter(\.done).count ?? 0
     }
 
-    var openPlanRows: [NowView.PlanRow] {
-        now?.plan.filter { !$0.done } ?? []
-    }
-
-    var newItems: [QueueItem] {
-        now?.newItems ?? []
-    }
-
-    var alsoItems: [QueueItem] {
-        now?.also ?? []
-    }
-
     var waitingCount: Int {
         now?.waitingCount ?? 0
-    }
-
-    var restingCount: Int {
-        now?.restingCount ?? 0
     }
 
     /// Deduplicated open items that currently deserve attention.
     /// During "Enough for now", only urgent items surface.
     var actionableRows: [WidgetNowRow] {
         guard let now else { return [] }
-        var seen = Set<String>()
-        var rows: [WidgetNowRow] = []
-
-        for item in now.urgent where seen.insert(item.id).inserted {
-            rows.append(WidgetNowRow(item: item, section: .urgent, done: false))
-        }
-        guard now.enoughUntil == nil else { return rows }
-
-        for planRow in now.plan where !planRow.done && seen.insert(planRow.item.id).inserted {
-            rows.append(WidgetNowRow(item: planRow.item, section: .plan, done: false))
-        }
-        for item in now.newItems where seen.insert(item.id).inserted {
-            rows.append(WidgetNowRow(item: item, section: .newItem, done: false))
-        }
-        if now.plan.isEmpty && now.newItems.isEmpty {
-            for item in now.also where seen.insert(item.id).inserted {
-                rows.append(WidgetNowRow(item: item, section: .also, done: false))
-            }
-        }
-        return rows
+        return allDisplayRows(
+            includeDonePlan: false,
+            includeAlso: now.plan.isEmpty && now.newItems.isEmpty
+        )
     }
 
     /// All deduplicated rows for list-style widgets in display order.
@@ -235,12 +203,6 @@ nonisolated struct WidgetNowSnapshot: Codable, Hashable, Sendable {
         let open = actionableRows.count
         if open > 0 { return open }
         return now.also.count + now.moreCount
-    }
-
-    /// Progress fraction for Today's sticky plan (nil when there is no plan or resting).
-    var planProgress: Double? {
-        guard !isResting, totalPlanCount > 0 else { return nil }
-        return Double(donePlanCount) / Double(totalPlanCount)
     }
 
     var topRow: WidgetNowRow? {
@@ -347,101 +309,76 @@ nonisolated struct WidgetNowSnapshot: Codable, Hashable, Sendable {
 
     /// Placeholder data for Xcode previews and WidgetKit gallery snapshots.
     static var placeholder: WidgetNowSnapshot {
-        let sampleTask1 = TaskItem(
+        func sampleTask(
+            id: String,
+            title: String,
+            nextAction: String = "",
+            deadline: Moment? = nil,
+            area: String,
+            recurrence: Recurrence? = nil
+        ) -> TaskItem {
+            TaskItem(
+                id: id,
+                title: title,
+                brief: "",
+                nextAction: nextAction,
+                doneMeans: "",
+                owner: "alex",
+                visibility: "household",
+                nextActor: .user("alex"),
+                actorSince: "2026-10-01T00:00:00Z",
+                state: "open",
+                closeReason: "",
+                closedAt: nil,
+                waiting: nil,
+                availableFrom: nil,
+                target: nil,
+                deadline: deadline,
+                expires: nil,
+                area: area,
+                requires: [],
+                prefers: [],
+                recurrence: recurrence,
+                attachments: [],
+                openParts: nil,
+                lastDoneAt: nil,
+                lastSkipAt: nil,
+                claim: nil,
+                revision: 1,
+                createdAt: "2026-10-01T00:00:00Z",
+                updatedAt: "2026-10-01T00:00:00Z",
+                createdBy: Author(user: "alex", agent: nil)
+            )
+        }
+        func sampleQueueItem(_ task: TaskItem, why: String, urgent: Bool = false) -> QueueItem {
+            QueueItem(
+                task: task,
+                why: why,
+                label: why,
+                urgent: urgent,
+                stale: false,
+                snoozedUntil: nil,
+                pinned: false
+            )
+        }
+
+        let sampleTask1 = sampleTask(
             id: "preview-1",
             title: "Ring the vet about Milo",
-            brief: "",
             nextAction: "Call before 5pm",
-            doneMeans: "",
-            owner: "alex",
-            visibility: "household",
-            nextActor: .user("alex"),
-            actorSince: "2026-10-01T00:00:00Z",
-            state: "open",
-            closeReason: "",
-            closedAt: nil,
-            waiting: nil,
-            availableFrom: nil,
-            target: nil,
             deadline: .date("2026-10-02"),
-            expires: nil,
-            area: "home",
-            requires: [],
-            prefers: [],
-            recurrence: nil,
-            attachments: [],
-            openParts: nil,
-            lastDoneAt: nil,
-            lastSkipAt: nil,
-            claim: nil,
-            revision: 1,
-            createdAt: "2026-10-01T00:00:00Z",
-            updatedAt: "2026-10-01T00:00:00Z",
-            createdBy: Author(user: "alex", agent: nil)
+            area: "home"
         )
-        let sampleTask2 = TaskItem(
+        let sampleTask2 = sampleTask(
             id: "preview-2",
             title: "Water the plants",
-            brief: "",
-            nextAction: "",
-            doneMeans: "",
-            owner: "alex",
-            visibility: "household",
-            nextActor: .user("alex"),
-            actorSince: "2026-10-01T00:00:00Z",
-            state: "open",
-            closeReason: "",
-            closedAt: nil,
-            waiting: nil,
-            availableFrom: nil,
-            target: nil,
-            deadline: nil,
-            expires: nil,
             area: "home",
-            requires: [],
-            prefers: [],
-            recurrence: Recurrence(mode: "since_done", everyDays: 3),
-            attachments: [],
-            openParts: nil,
-            lastDoneAt: nil,
-            lastSkipAt: nil,
-            claim: nil,
-            revision: 1,
-            createdAt: "2026-10-01T00:00:00Z",
-            updatedAt: "2026-10-01T00:00:00Z",
-            createdBy: Author(user: "alex", agent: nil)
+            recurrence: Recurrence(mode: "since_done", everyDays: 3)
         )
-        let sampleTask3 = TaskItem(
+        let sampleTask3 = sampleTask(
             id: "preview-3",
             title: "Check solar inverter logs",
-            brief: "",
-            nextAction: "",
-            doneMeans: "",
-            owner: "alex",
-            visibility: "household",
-            nextActor: .user("alex"),
-            actorSince: "2026-10-01T00:00:00Z",
-            state: "open",
-            closeReason: "",
-            closedAt: nil,
-            waiting: nil,
-            availableFrom: nil,
-            target: nil,
-            deadline: nil,
-            expires: nil,
-            area: "tuit",
-            requires: [],
-            prefers: [],
-            recurrence: nil,
-            attachments: [],
-            openParts: nil,
-            lastDoneAt: nil,
-            lastSkipAt: nil,
-            claim: nil,
-            revision: 1,
-            createdAt: "2026-10-01T00:00:00Z",
-            updatedAt: "2026-10-01T00:00:00Z",
-            createdBy: Author(user: "alex", agent: nil)
+            area: "tuit"
         )
         let now = NowView(
             date: "2026-10-01",
@@ -450,45 +387,13 @@ nonisolated struct WidgetNowSnapshot: Codable, Hashable, Sendable {
             areaOtherCount: nil,
             areas: ["home", "tuit"],
             plan: [
-                NowView.PlanRow(
-                    item: QueueItem(
-                        task: sampleTask2,
-                        why: "last done 4 days ago",
-                        label: "last done 4 days ago",
-                        urgent: false,
-                        stale: false,
-                        snoozedUntil: nil,
-                        pinned: false
-                    ),
-                    done: false
-                ),
-                NowView.PlanRow(
-                    item: QueueItem(
-                        task: sampleTask3,
-                        why: "target today",
-                        label: "target today",
-                        urgent: false,
-                        stale: false,
-                        snoozedUntil: nil,
-                        pinned: false
-                    ),
-                    done: true
-                ),
+                NowView.PlanRow(item: sampleQueueItem(sampleTask2, why: "last done 4 days ago"), done: false),
+                NowView.PlanRow(item: sampleQueueItem(sampleTask3, why: "target today"), done: true),
             ],
             newItems: [],
             also: [],
             moreCount: 0,
-            urgent: [
-                QueueItem(
-                    task: sampleTask1,
-                    why: "deadline tomorrow",
-                    label: "deadline tomorrow",
-                    urgent: true,
-                    stale: false,
-                    snoozedUntil: nil,
-                    pinned: false
-                )
-            ],
+            urgent: [sampleQueueItem(sampleTask1, why: "deadline tomorrow", urgent: true)],
             enoughUntil: nil,
             waitingCount: 1,
             restingCount: 0,
@@ -496,6 +401,18 @@ nonisolated struct WidgetNowSnapshot: Codable, Hashable, Sendable {
         )
         return WidgetNowSnapshot.from(now: now, serverURL: nil, timezone: "Australia/Sydney")
     }
+
+    fileprivate static let isoEncoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        return e
+    }()
+
+    fileprivate static let isoDecoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }()
 }
 
 /// Reads and writes `WidgetNowSnapshot` JSON files inside the App Group container.
@@ -503,18 +420,6 @@ nonisolated struct WidgetSnapshotStore: Sendable {
     let directory: URL
 
     static let shared = WidgetSnapshotStore(directory: TuitGroup.containerURL)
-
-    private static let encoder: JSONEncoder = {
-        let e = JSONEncoder()
-        e.dateEncodingStrategy = .iso8601
-        return e
-    }()
-
-    private static let decoder: JSONDecoder = {
-        let d = JSONDecoder()
-        d.dateDecodingStrategy = .iso8601
-        return d
-    }()
 
     func fileURL(area: String? = nil) -> URL {
         if let area, !area.isEmpty {
@@ -528,7 +433,7 @@ nonisolated struct WidgetSnapshotStore: Sendable {
     func load(area: String? = nil) -> WidgetNowSnapshot? {
         let url = fileURL(area: area)
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? Self.decoder.decode(WidgetNowSnapshot.self, from: data)
+        return try? WidgetNowSnapshot.isoDecoder.decode(WidgetNowSnapshot.self, from: data)
     }
 
     func save(_ snapshot: WidgetNowSnapshot) {
@@ -539,7 +444,7 @@ nonisolated struct WidgetSnapshotStore: Sendable {
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try? dir.setResourceValues(values)
-            let data = try Self.encoder.encode(snapshot)
+            let data = try WidgetNowSnapshot.isoEncoder.encode(snapshot)
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
             // Best-effort cache write; widgets fall back gracefully.
@@ -647,26 +552,14 @@ nonisolated enum WatchWire {
     static let commandRefresh = "refresh"
     static let commandComplete = "complete"
 
-    private static let encoder: JSONEncoder = {
-        let e = JSONEncoder()
-        e.dateEncodingStrategy = .iso8601
-        return e
-    }()
-
-    private static let decoder: JSONDecoder = {
-        let d = JSONDecoder()
-        d.dateDecodingStrategy = .iso8601
-        return d
-    }()
-
     static func encode(_ snapshot: WidgetNowSnapshot) -> [String: Any]? {
         let compact = snapshot.trimmedForWatch()
-        guard let data = try? encoder.encode(compact) else { return nil }
+        guard let data = try? WidgetNowSnapshot.isoEncoder.encode(compact) else { return nil }
         return [snapshotKey: data]
     }
 
     static func decode(_ payload: [String: Any]) -> WidgetNowSnapshot? {
         guard let data = payload[snapshotKey] as? Data else { return nil }
-        return try? decoder.decode(WidgetNowSnapshot.self, from: data)
+        return try? WidgetNowSnapshot.isoDecoder.decode(WidgetNowSnapshot.self, from: data)
     }
 }
