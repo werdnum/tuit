@@ -96,6 +96,41 @@ struct NoteSheet: View {
     }
 }
 
+private struct RecipientPicker: View {
+    @Environment(Session.self) private var session
+    let label: LocalizedStringKey
+    @Binding var to: String
+    @Binding var agent: String
+
+    private var knownAgents: [String] { session.me?.agents ?? [] }
+
+    var body: some View {
+        Picker(label, selection: $to) {
+            ForEach(session.me?.household ?? [], id: \.id) { u in
+                Text(u.id == session.me?.user?.id ? "\(u.name) (me)" : u.name).tag(u.id)
+            }
+            Text("Anyone").tag("anyone")
+            ForEach(knownAgents, id: \.self) { a in
+                Text("Agent: \(a)").tag("agent:\(a)")
+            }
+            Text(knownAgents.isEmpty ? "An agent…" : "Another agent…").tag("agent")
+        }
+        if to == "agent" {
+            TextField("Agent name, e.g. family-assistant", text: $agent)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        }
+    }
+
+    static func target(to: String, agent: String) -> String {
+        to == "agent" ? "agent:\(agent.trimmed)" : to
+    }
+
+    static func isValid(to: String, agent: String) -> Bool {
+        to != "agent" || !agent.trimmed.isEmpty
+    }
+}
+
 struct HandOffSheet: View {
     @Environment(Session.self) private var session
     let task: TaskItem
@@ -111,34 +146,17 @@ struct HandOffSheet: View {
         _nextAction = State(initialValue: task.nextAction)
     }
 
-    private var target: String { to == "agent" ? "agent:\(agent.trimmed)" : to }
-    private var knownAgents: [String] { session.me?.agents ?? [] }
-
     var body: some View {
-        SheetForm(title: "Hand off", action: "Hand off", canSubmit: to != "agent" || !agent.trimmed.isEmpty, submit: { api in
+        SheetForm(title: "Hand off", action: "Hand off", canSubmit: RecipientPicker.isValid(to: to, agent: agent), submit: { api in
             let _: TaskView = try await api.post("/tasks/\(task.id)/handoff", HandoffBody(
-                to: target,
+                to: RecipientPicker.target(to: to, agent: agent),
                 note: note.trimmed.isEmpty ? nil : note.trimmed,
                 nextAction: nextAction == task.nextAction ? nil : nextAction.trimmed,
                 expectedRevision: task.revision
             ))
         }, done: done) {
             Section {
-                Picker("To", selection: $to) {
-                    ForEach(session.me?.household ?? [], id: \.id) { u in
-                        Text(u.id == session.me?.user?.id ? "\(u.name) (me)" : u.name).tag(u.id)
-                    }
-                    Text("Anyone").tag("anyone")
-                    ForEach(knownAgents, id: \.self) { a in
-                        Text("Agent: \(a)").tag("agent:\(a)")
-                    }
-                    Text(knownAgents.isEmpty ? "An agent…" : "Another agent…").tag("agent")
-                }
-                if to == "agent" {
-                    TextField("Agent name, e.g. family-assistant", text: $agent)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
+                RecipientPicker(label: "To", to: $to, agent: $agent)
                 if task.isPrivate, to != session.me?.user?.id, !to.hasPrefix("agent"), to != "agent" {
                     Text("Private tasks can only go to you or your agents. Make it household first.")
                         .font(.caption).foregroundStyle(.orange)
@@ -155,7 +173,6 @@ struct HandOffSheet: View {
 }
 
 struct AskQuestionSheet: View {
-    @Environment(Session.self) private var session
     let task: TaskItem
     let done: () async -> Void
     @State private var to = "anyone"
@@ -164,8 +181,6 @@ struct AskQuestionSheet: View {
     @State private var optionsText = ""
     @State private var note = ""
 
-    private var target: String { to == "agent" ? "agent:\(agent.trimmed)" : to }
-    private var knownAgents: [String] { session.me?.agents ?? [] }
     private var parsedOptions: [String] {
         optionsText
             .split(whereSeparator: \.isNewline)
@@ -173,7 +188,7 @@ struct AskQuestionSheet: View {
             .filter { !$0.isEmpty }
     }
     private var canSubmit: Bool {
-        (to != "agent" || !agent.trimmed.isEmpty)
+        RecipientPicker.isValid(to: to, agent: agent)
             && !prompt.trimmed.isEmpty
             && parsedOptions.count >= 2
             && parsedOptions.count <= 6
@@ -182,7 +197,7 @@ struct AskQuestionSheet: View {
     var body: some View {
         SheetForm(title: "Ask a question", action: "Ask", canSubmit: canSubmit, submit: { api in
             let _: TaskView = try await api.post("/tasks/\(task.id)/question", AskQuestionBody(
-                to: target,
+                to: RecipientPicker.target(to: to, agent: agent),
                 prompt: prompt.trimmed,
                 options: parsedOptions,
                 note: note.trimmed.isEmpty ? nil : note.trimmed,
@@ -190,21 +205,7 @@ struct AskQuestionSheet: View {
             ))
         }, done: done) {
             Section {
-                Picker("Ask", selection: $to) {
-                    ForEach(session.me?.household ?? [], id: \.id) { u in
-                        Text(u.id == session.me?.user?.id ? "\(u.name) (me)" : u.name).tag(u.id)
-                    }
-                    Text("Anyone").tag("anyone")
-                    ForEach(knownAgents, id: \.self) { a in
-                        Text("Agent: \(a)").tag("agent:\(a)")
-                    }
-                    Text(knownAgents.isEmpty ? "An agent…" : "Another agent…").tag("agent")
-                }
-                if to == "agent" {
-                    TextField("Agent name, e.g. family-assistant", text: $agent)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
+                RecipientPicker(label: "Ask", to: $to, agent: $agent)
             }
             Section("Question") {
                 TextField("e.g. Book 10am plumber or wait?", text: $prompt, axis: .vertical)
