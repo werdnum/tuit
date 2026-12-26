@@ -351,89 +351,60 @@ private struct MediumNowView: View {
         VStack(alignment: .leading, spacing: 6) {
             WidgetHeaderBar(snapshot: snapshot, isOfflineFallback: entry.isOfflineFallback)
 
-            if !snapshot.signedIn {
+            let page = snapshot.displayPage(
+                index: entry.pageIndex,
+                pageSize: WidgetPageFamily.medium.pageSize,
+                includeDonePlan: false,
+                includeAlso: true
+            )
+            if let emptyBody = EmptyWidgetBody(
+                snapshot: snapshot,
+                isPageEmpty: page.rows.isEmpty,
+                restingPrefix: "Resting",
+                clearSubtitle: "Enjoy the calm."
+            ) {
                 Spacer(minLength: 0)
-                EmptyWidgetBody(
-                    icon: "person.crop.circle",
-                    title: "Sign in to Tuit",
-                    subtitle: "Open the app to sign in and see your Now list here."
-                )
-                Spacer(minLength: 0)
-            } else if snapshot.now == nil {
-                Spacer(minLength: 0)
-                EmptyWidgetBody(
-                    icon: "arrow.triangle.2.circlepath",
-                    title: "Open Tuit to sync",
-                    subtitle: "Your Now list will appear here automatically."
-                )
-                Spacer(minLength: 0)
-            } else if snapshot.isResting && snapshot.urgentCount == 0 {
-                Spacer(minLength: 0)
-                EmptyWidgetBody(
-                    icon: "cup.and.saucer.fill",
-                    title: "Enough for now",
-                    subtitle: snapshot.restingUntil.map {
-                        "Resting until \(Fmt.shortTime($0)). Urgent items still show."
-                    } ?? "Your list is resting. Urgent items still show."
-                )
+                emptyBody
                 Spacer(minLength: 0)
             } else {
-                let page = snapshot.displayPage(
-                    index: entry.pageIndex,
-                    pageSize: WidgetPageFamily.medium.pageSize,
-                    includeDonePlan: false,
-                    includeAlso: true
-                )
-                if page.rows.isEmpty {
-                    Spacer(minLength: 0)
-                    EmptyWidgetBody(
-                        icon: "checkmark.circle.fill",
-                        title: "Nothing needs you right now",
-                        subtitle: snapshot.waitingCount > 0
-                            ? "\(snapshot.waitingCount) waiting on something else."
-                            : "Enjoy the calm."
-                    )
-                    Spacer(minLength: 0)
-                } else {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(page.rows) { row in
-                            WidgetTaskRowView(row: row, area: snapshot.area, compact: true)
-                        }
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(page.rows) { row in
+                        WidgetTaskRowView(row: row, area: snapshot.area, compact: true)
                     }
-                    .invalidatableContent()
-                    Spacer(minLength: 0)
-                    if page.isPaginated {
-                        HStack(spacing: 6) {
-                            Text(paginatedFooterLabel(snapshot: snapshot, page: page))
-                                .font(.caption2)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            WidgetScrollControls(
-                                area: snapshot.area,
-                                family: .medium,
-                                page: page,
-                                compact: false
-                            )
-                        }
-                    } else {
-                        let moreCount = snapshot.now?.moreCount ?? 0
-                        if moreCount > 0 || (snapshot.isResting && snapshot.urgentCount > 0) {
-                            HStack {
-                                if snapshot.isResting {
-                                    Text("Enough for now · showing urgent")
-                                } else {
-                                    Text("+\(moreCount) more on Now")
-                                }
-                                Spacer()
-                                if snapshot.waitingCount > 0 {
-                                    Text("\(snapshot.waitingCount) waiting")
-                                }
-                            }
+                }
+                .invalidatableContent()
+                Spacer(minLength: 0)
+                if page.isPaginated {
+                    HStack(spacing: 6) {
+                        Text(paginatedFooterLabel(snapshot: snapshot, page: page))
                             .font(.caption2)
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        WidgetScrollControls(
+                            area: snapshot.area,
+                            family: .medium,
+                            page: page,
+                            compact: false
+                        )
+                    }
+                } else {
+                    let moreCount = snapshot.now?.moreCount ?? 0
+                    if moreCount > 0 || (snapshot.isResting && snapshot.urgentCount > 0) {
+                        HStack {
+                            if snapshot.isResting {
+                                Text("Enough for now · showing urgent")
+                            } else {
+                                Text("+\(moreCount) more on Now")
+                            }
+                            Spacer()
+                            if snapshot.waitingCount > 0 {
+                                Text("\(snapshot.waitingCount) waiting")
+                            }
                         }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -450,97 +421,68 @@ private struct LargeNowView: View {
         VStack(alignment: .leading, spacing: 8) {
             WidgetHeaderBar(snapshot: snapshot, isOfflineFallback: entry.isOfflineFallback)
 
-            if !snapshot.signedIn {
+            let page = snapshot.displayPage(
+                index: entry.pageIndex,
+                pageSize: WidgetPageFamily.large.pageSize,
+                includeDonePlan: true,
+                includeAlso: true
+            )
+            if let emptyBody = EmptyWidgetBody(
+                snapshot: snapshot,
+                isPageEmpty: page.rows.isEmpty,
+                restingPrefix: "Your list is resting",
+                clearSubtitle: "Capture something anytime with + above."
+            ) {
                 Spacer(minLength: 0)
-                EmptyWidgetBody(
-                    icon: "person.crop.circle",
-                    title: "Sign in to Tuit",
-                    subtitle: "Open the app to sign in and see your Now list here."
-                )
-                Spacer(minLength: 0)
-            } else if snapshot.now == nil {
-                Spacer(minLength: 0)
-                EmptyWidgetBody(
-                    icon: "arrow.triangle.2.circlepath",
-                    title: "Open Tuit to sync",
-                    subtitle: "Your Now list will appear here automatically."
-                )
-                Spacer(minLength: 0)
-            } else if snapshot.isResting && snapshot.urgentCount == 0 {
-                Spacer(minLength: 0)
-                EmptyWidgetBody(
-                    icon: "cup.and.saucer.fill",
-                    title: "Enough for now",
-                    subtitle: snapshot.restingUntil.map {
-                        "Your list is resting until \(Fmt.shortTime($0)). Urgent items still show."
-                    } ?? "Your list is resting. Urgent items still show."
-                )
+                emptyBody
                 Spacer(minLength: 0)
             } else {
-                let page = snapshot.displayPage(
-                    index: entry.pageIndex,
-                    pageSize: WidgetPageFamily.large.pageSize,
-                    includeDonePlan: true,
-                    includeAlso: true
-                )
-                if page.rows.isEmpty {
-                    Spacer(minLength: 0)
-                    EmptyWidgetBody(
-                        icon: "checkmark.circle.fill",
-                        title: "Nothing needs you right now",
-                        subtitle: snapshot.waitingCount > 0
-                            ? "\(snapshot.waitingCount) waiting on something else."
-                            : "Capture something anytime with + above."
-                    )
-                    Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(page.rows.enumerated()), id: \.element.id) { index, row in
+                        if shouldShowSectionHeader(at: index, in: page.rows) {
+                            Text(sectionTitle(for: row.section))
+                                .font(.caption2.weight(.semibold))
+                                .textCase(.uppercase)
+                                .foregroundStyle(row.section == .urgent ? .red : .secondary)
+                                .padding(.top, index == 0 ? 0 : 2)
+                        }
+                        WidgetTaskRowView(row: row, area: snapshot.area, compact: false)
+                    }
+                }
+                .invalidatableContent()
+                Spacer(minLength: 0)
+                if page.isPaginated {
+                    HStack(spacing: 6) {
+                        Text(paginatedFooterLabel(snapshot: snapshot, page: page))
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        WidgetScrollControls(
+                            area: snapshot.area,
+                            family: .large,
+                            page: page,
+                            compact: false
+                        )
+                    }
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(page.rows.enumerated()), id: \.element.id) { index, row in
-                            if shouldShowSectionHeader(at: index, in: page.rows) {
-                                Text(sectionTitle(for: row.section))
-                                    .font(.caption2.weight(.semibold))
-                                    .textCase(.uppercase)
-                                    .foregroundStyle(row.section == .urgent ? .red : .secondary)
-                                    .padding(.top, index == 0 ? 0 : 2)
-                            }
-                            WidgetTaskRowView(row: row, area: snapshot.area, compact: false)
+                    let moreCount = snapshot.now?.moreCount ?? 0
+                    HStack {
+                        if snapshot.isResting {
+                            Text("Enough for now · urgent only")
+                        } else if moreCount > 0 {
+                            Text("+\(moreCount) more on Now")
+                        } else if snapshot.totalPlanCount > 0 {
+                            Text("\(snapshot.donePlanCount) of \(snapshot.totalPlanCount) done today")
+                        }
+                        Spacer()
+                        if snapshot.waitingCount > 0 {
+                            Text("\(snapshot.waitingCount) waiting")
                         }
                     }
-                    .invalidatableContent()
-                    Spacer(minLength: 0)
-                    if page.isPaginated {
-                        HStack(spacing: 6) {
-                            Text(paginatedFooterLabel(snapshot: snapshot, page: page))
-                                .font(.caption2)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            WidgetScrollControls(
-                                area: snapshot.area,
-                                family: .large,
-                                page: page,
-                                compact: false
-                            )
-                        }
-                    } else {
-                        let moreCount = snapshot.now?.moreCount ?? 0
-                        HStack {
-                            if snapshot.isResting {
-                                Text("Enough for now · urgent only")
-                            } else if moreCount > 0 {
-                                Text("+\(moreCount) more on Now")
-                            } else if snapshot.totalPlanCount > 0 {
-                                Text("\(snapshot.donePlanCount) of \(snapshot.totalPlanCount) done today")
-                            }
-                            Spacer()
-                            if snapshot.waitingCount > 0 {
-                                Text("\(snapshot.waitingCount) waiting")
-                            }
-                        }
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 }
             }
         }
@@ -758,6 +700,51 @@ private struct EmptyWidgetBody: View {
     let icon: String
     let title: String
     let subtitle: String
+
+    private init(icon: String, title: String, subtitle: String) {
+        self.icon = icon
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    init?(
+        snapshot: WidgetNowSnapshot,
+        isPageEmpty: Bool,
+        restingPrefix: String,
+        clearSubtitle: String
+    ) {
+        if !snapshot.signedIn {
+            self.init(
+                icon: "person.crop.circle",
+                title: "Sign in to Tuit",
+                subtitle: "Open the app to sign in and see your Now list here."
+            )
+        } else if snapshot.now == nil {
+            self.init(
+                icon: "arrow.triangle.2.circlepath",
+                title: "Open Tuit to sync",
+                subtitle: "Your Now list will appear here automatically."
+            )
+        } else if snapshot.isResting && snapshot.urgentCount == 0 {
+            self.init(
+                icon: "cup.and.saucer.fill",
+                title: "Enough for now",
+                subtitle: snapshot.restingUntil.map {
+                    "\(restingPrefix) until \(Fmt.shortTime($0)). Urgent items still show."
+                } ?? "Your list is resting. Urgent items still show."
+            )
+        } else if isPageEmpty {
+            self.init(
+                icon: "checkmark.circle.fill",
+                title: "Nothing needs you right now",
+                subtitle: snapshot.waitingCount > 0
+                    ? "\(snapshot.waitingCount) waiting on something else."
+                    : clearSubtitle
+            )
+        } else {
+            return nil
+        }
+    }
 
     var body: some View {
         HStack(spacing: 12) {
