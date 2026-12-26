@@ -99,6 +99,8 @@ struct CompleteTaskFromWidgetIntent: AppIntent {
                     )
                     WidgetSnapshotStore.shared.save(snap)
                 }
+            }
+            for refreshArea in refreshAreas {
                 WidgetPageStore.shared.clearPendingPageTurn(area: refreshArea)
             }
         } catch {
