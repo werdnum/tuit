@@ -217,4 +217,116 @@ nonisolated final class OfflineUITests: XCTestCase {
         app.terminate()
         _ = try? await request("POST", "/api/tasks/\(parentId)/complete", body: ["open_parts": "done"])
     }
+
+    @MainActor func testHandOffAndAskQuestionRecipientPickers() async throws {
+        continueAfterFailure = false
+        let config = try await fixtureConfig()
+        func request(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+            var req = URLRequest(url: URL(string: config.base + path)!)
+            req.httpMethod = method
+            req.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+            if let body {
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            }
+            let (respData, _) = try await URLSession.shared.data(for: req)
+            return (try? JSONSerialization.jsonObject(with: respData) as? [String: Any]) ?? [:]
+        }
+        _ = try await URLSession.shared.data(from: URL(string: config.base + "/mode/online")!)
+
+        let title = "Picker check \(UUID().uuidString.prefix(6))"
+        let created = try await request("POST", "/api/tasks", body: ["title": title, "visibility": "private"])
+        let taskId = (created["task"] as? [String: Any])?["id"] as? String ?? ""
+        XCTAssertFalse(taskId.isEmpty)
+
+        let app = XCUIApplication()
+        app.launchEnvironment = [
+            "TUIT_SERVER": config.base,
+            "TUIT_TOKEN": config.token,
+            "TUIT_RESET_OFFLINE": "1",
+            "TUIT_OPEN": taskId,
+        ]
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 20))
+
+        // Hand off sheet: To picker, private warning, custom agent name, and Cancel without sending.
+        let handOffRow = app.staticTexts["Hand off…"].firstMatch
+        XCTAssertTrue(handOffRow.waitForExistence(timeout: 10))
+        handOffRow.tap()
+
+        let privateWarning = app.staticTexts["Private tasks can only go to you or your agents. Make it household first."].firstMatch
+        XCTAssertTrue(privateWarning.waitForExistence(timeout: 10))
+
+        let toPicker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'To,'")).firstMatch
+        XCTAssertTrue(toPicker.waitForExistence(timeout: 10))
+        toPicker.tap()
+        XCTAssertTrue(app.buttons["Alex (me)"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Sam"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Anyone"].firstMatch.exists)
+        let handOffAgentOption = app.buttons["An agent…"].firstMatch
+        XCTAssertTrue(handOffAgentOption.exists)
+        handOffAgentOption.tap()
+
+        XCTAssertFalse(privateWarning.exists)
+        let agentField = app.textFields["Agent name, e.g. family-assistant"].firstMatch
+        XCTAssertTrue(agentField.waitForExistence(timeout: 5))
+        let handOffSubmit = app.navigationBars["Hand off"].buttons["Hand off"].firstMatch
+        XCTAssertFalse(handOffSubmit.isEnabled)
+
+        agentField.tap()
+        agentField.typeText("custom-bot")
+        XCTAssertTrue(handOffSubmit.isEnabled)
+
+        toPicker.tap()
+        app.buttons["Sam"].firstMatch.tap()
+        XCTAssertTrue(privateWarning.waitForExistence(timeout: 5))
+
+        toPicker.tap()
+        app.buttons["An agent…"].firstMatch.tap()
+        XCTAssertEqual(agentField.value as? String, "custom-bot")
+
+        app.navigationBars["Hand off"].buttons["Cancel"].firstMatch.tap()
+
+        // Ask a question sheet: Ask picker, no private warning, custom agent name, and Cancel without sending.
+        let askRow = app.staticTexts["Ask a question…"].firstMatch
+        XCTAssertTrue(askRow.waitForExistence(timeout: 10))
+        askRow.tap()
+
+        XCTAssertTrue(app.navigationBars["Ask a question"].waitForExistence(timeout: 10))
+        XCTAssertFalse(privateWarning.exists)
+
+        let askPicker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ask,'")).firstMatch
+        XCTAssertTrue(askPicker.waitForExistence(timeout: 10))
+        askPicker.tap()
+        XCTAssertTrue(app.buttons["Alex (me)"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Sam"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Anyone"].firstMatch.exists)
+        let askAgentOption = app.buttons["An agent…"].firstMatch
+        XCTAssertTrue(askAgentOption.exists)
+        askAgentOption.tap()
+
+        XCTAssertTrue(agentField.waitForExistence(timeout: 5))
+        agentField.tap()
+        agentField.typeText("question-bot")
+
+        askPicker.tap()
+        app.buttons["Sam"].firstMatch.tap()
+        askPicker.tap()
+        app.buttons["An agent…"].firstMatch.tap()
+        XCTAssertEqual(agentField.value as? String, "question-bot")
+
+        app.navigationBars["Ask a question"].buttons["Cancel"].firstMatch.tap()
+        app.terminate()
+
+        // Confirm neither sheet sent a real handoff or question.
+        let after = try await request("GET", "/api/tasks/\(taskId)")
+        let afterTask = after["task"] as? [String: Any]
+        let nextActor = afterTask?["next_actor"] as? [String: Any]
+        XCTAssertEqual(nextActor?["kind"] as? String, "user")
+        XCTAssertEqual(nextActor?["user"] as? String, "alex")
+        XCTAssertTrue(afterTask?["question"] is NSNull || afterTask?["question"] == nil)
+
+        _ = try? await request("POST", "/api/tasks/\(taskId)/complete", body: [:])
+    }
 }
