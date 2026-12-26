@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type Api, TestServer } from "../harness/server.ts";
+import { add, mondayAfternoon } from "./helpers.ts";
 
 let server: TestServer;
 let alex: Api;
@@ -7,18 +8,12 @@ let sam: Api;
 
 beforeEach(async () => {
   server = await TestServer.start();
-  await server.setClock("2026-10-05T14:00:00+11:00");
-  alex = await server.human("alex");
-  sam = await server.human("sam");
+  ({ alex, sam } = await mondayAfternoon(server));
 });
 
 afterEach(async () => {
   await server.stop();
 });
-
-async function add(api: Api, title: string, extra: Record<string, unknown> = {}): Promise<string> {
-  return (await api.post("/api/tasks", { title, ...extra })).task.id;
-}
 
 const nowTasks = (now: any) => [
   ...now.plan.filter((p: any) => !p.done).map((p: any) => p.item.task),

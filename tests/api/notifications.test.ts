@@ -4,26 +4,12 @@ import { waitFor } from "../harness/postgres.ts";
 import { FakeApns, FakeWebPush } from "../harness/push.ts";
 import { type Api, TestServer } from "../harness/server.ts";
 import { signIn } from "../harness/session.ts";
+import { add, mondayAfternoon } from "./helpers.ts";
 
 let server: TestServer;
 let push: FakeWebPush;
 let alex: Api;
 let sam: Api;
-
-const AFTERNOON = "2026-10-05T14:00:00+11:00";
-
-beforeEach(async () => {
-  push = await FakeWebPush.start();
-  server = await TestServer.start();
-  await server.setClock(AFTERNOON);
-  alex = await server.human("alex");
-  sam = await server.human("sam");
-});
-
-afterEach(async () => {
-  await server.stop();
-  await push.stop();
-});
 
 async function turnOn(api: Api, device: string): Promise<any> {
   return api.post("/api/notifications/devices", { kind: "web", ...push.subscription(device) });
@@ -33,13 +19,7 @@ async function turnOn(api: Api, device: string): Promise<any> {
 async function withBursts(): Promise<void> {
   await server.stop();
   server = await TestServer.start({ env: { TUIT_NOTIFY_BURST_MS: "1500" } });
-  await server.setClock(AFTERNOON);
-  alex = await server.human("alex");
-  sam = await server.human("sam");
-}
-
-async function add(api: Api, title: string, extra: Record<string, unknown> = {}): Promise<string> {
-  return (await api.post("/api/tasks", { title, ...extra })).task.id;
+  ({ alex, sam } = await mondayAfternoon(server));
 }
 
 /** Wait until `device` has received `n` notifications, then return them. */
@@ -51,6 +31,17 @@ async function pushes(device: string, n: number) {
 }
 
 describe("web push", () => {
+  beforeEach(async () => {
+    push = await FakeWebPush.start();
+    server = await TestServer.start();
+    ({ alex, sam } = await mondayAfternoon(server));
+  });
+
+  afterEach(async () => {
+    await server.stop();
+    await push.stop();
+  });
+
   test("a handoff reaches the person it was handed to, encrypted, with a link to the task", async () => {
     await turnOn(alex, "alex-phone");
     const id = await add(sam, "Book the plumber");
@@ -410,7 +401,6 @@ describe("iPhone app (APNs)", () => {
   let apns: FakeApns;
 
   beforeEach(async () => {
-    await server.stop();
     apns = await FakeApns.start();
     server = await TestServer.start({
       env: {
@@ -420,9 +410,7 @@ describe("iPhone app (APNs)", () => {
         APNS_HOST: apns.url,
       },
     });
-    await server.setClock(AFTERNOON);
-    alex = await server.human("alex");
-    sam = await server.human("sam");
+    ({ alex, sam } = await mondayAfternoon(server));
   });
 
   afterEach(async () => {
