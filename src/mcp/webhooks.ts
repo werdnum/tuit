@@ -309,7 +309,8 @@ export async function pollEvents(app: App, p: Principal, params: unknown) {
   }
   const start = await startFrom(app, p, parseCursor(req.cursor), req.maxAgeMs);
   const max = req.maxEvents ?? 50;
-  const r = await watchedChanges(app.db, p, [watch], start.cursor, max);
+  // One more than fits, so a poll that exactly fills up still learns whether more follow.
+  const r = await watchedChanges(app.db, p, [watch], start.cursor, max + 1);
   const page = r.changes.slice(0, max);
   const hasMore = r.changes.length > max;
   const cursor = hasMore ? (page.at(-1) as WatchedChange).through : r.cursor;

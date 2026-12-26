@@ -142,6 +142,14 @@ class Receiver {
 
 const newSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
 
+/** An events/subscribe body for the test's receiver, starting from now. */
+const subscription = (name: string, secret = newSecret()) => ({
+  name,
+  arguments: {},
+  delivery: { mode: "webhook", url: receiver.url, secret },
+  cursor: null,
+});
+
 function verifySignature(r: Received, secret: string): boolean {
   const key = Buffer.from(secret.slice("whsec_".length), "base64");
   const signed = `${r.headers["webhook-id"]}.${r.headers["webhook-timestamp"]}.${r.body}`;
@@ -211,12 +219,7 @@ test("modern requests are checked against their headers and version", async () =
 test("a webhook subscriber is challenged, then gets each handoff signed and in order", async () => {
   const chatgpt = await agent("alex", "chatgpt");
   const secret = newSecret();
-  const sub = await chatgpt.ok("events/subscribe", {
-    name: "inbox.changed",
-    arguments: {},
-    delivery: { mode: "webhook", url: receiver.url, secret },
-    cursor: null,
-  });
+  const sub = await chatgpt.ok("events/subscribe", subscription("inbox.changed", secret));
   expect(sub.id).toMatch(/^sub_/);
   expect(Date.parse(sub.refreshBefore)).toBeGreaterThan(Date.parse("2026-10-05T09:00:00+11:00"));
   expect(sub.truncated).toBe(false);
@@ -248,9 +251,7 @@ test("a webhook subscriber is challenged, then gets each handoff signed and in o
 
   // Subscribing again (arguments in any order) refreshes the same subscription, unchallenged.
   const again = await chatgpt.ok("events/subscribe", {
-    name: "inbox.changed",
-    arguments: {},
-    delivery: { mode: "webhook", url: receiver.url, secret },
+    ...subscription("inbox.changed", secret),
     cursor: sub.cursor,
   });
   expect(again.id).toBe(sub.id);
@@ -260,12 +261,7 @@ test("a webhook subscriber is challenged, then gets each handoff signed and in o
 test("an endpoint that doesn't echo the challenge is refused", async () => {
   const chatgpt = await agent("alex", "chatgpt");
   receiver.echoChallenge = false;
-  const r = await chatgpt.send("events/subscribe", {
-    name: "inbox.changed",
-    arguments: {},
-    delivery: { mode: "webhook", url: receiver.url, secret: newSecret() },
-    cursor: null,
-  });
+  const r = await chatgpt.send("events/subscribe", subscription("inbox.changed"));
   expect(r.body.error.code).toBe(-32015);
   expect(r.body.error.data.reason).toBe("challenge_failed");
   await alex.post("/api/tasks", { title: "Book the plumber", next_actor: "agent:chatgpt" });
@@ -275,12 +271,7 @@ test("an endpoint that doesn't echo the challenge is refused", async () => {
 
 test("bad subscriptions are rejected", async () => {
   const chatgpt = await agent("alex", "chatgpt");
-  const base = {
-    name: "inbox.changed",
-    arguments: {},
-    delivery: { mode: "webhook", url: receiver.url, secret: newSecret() },
-    cursor: null,
-  };
+  const base = subscription("inbox.changed");
   const code = async (params: Record<string, unknown>) =>
     (await chatgpt.send("events/subscribe", params)).body.error?.code;
   expect(await code({ ...base, name: "nope" })).toBe(-32023);
@@ -291,12 +282,7 @@ test("bad subscriptions are rejected", async () => {
 
 test("a failed delivery is retried with the same id, and a 410 ends the subscription", async () => {
   const chatgpt = await agent("alex", "chatgpt");
-  await chatgpt.ok("events/subscribe", {
-    name: "inbox.changed",
-    arguments: {},
-    delivery: { mode: "webhook", url: receiver.url, secret: newSecret() },
-    cursor: null,
-  });
+  await chatgpt.ok("events/subscribe", subscription("inbox.changed"));
   receiver.failWith = [503];
   await alex.post("/api/tasks", { title: "Renew passport", next_actor: "agent:chatgpt" });
   const [failed, retried] = await receiver.waitFor(2);
@@ -312,12 +298,7 @@ test("a failed delivery is retried with the same id, and a 410 ends the subscrip
 
 test("another person's private task and the agent's own changes are never delivered", async () => {
   const chatgpt = await agent("alex", "chatgpt");
-  await chatgpt.ok("events/subscribe", {
-    name: "feed.changed",
-    arguments: {},
-    delivery: { mode: "webhook", url: receiver.url, secret: newSecret() },
-    cursor: null,
-  });
+  await chatgpt.ok("events/subscribe", subscription("feed.changed"));
   await sam.post("/api/tasks", {
     title: "Surprise party for Alex",
     visibility: "private",
@@ -330,10 +311,8 @@ test("another person's private task and the agent's own changes are never delive
 
   const priv = await sam.post("/api/tasks", { title: "Sam's secret", visibility: "private" });
   const watchIt = await chatgpt.send("events/subscribe", {
-    name: "task.changed",
+    ...subscription("task.changed"),
     arguments: { task_id: priv.task.id },
-    delivery: { mode: "webhook", url: receiver.url, secret: newSecret() },
-    cursor: null,
   });
   expect(watchIt.body.error.code).toBe(-32024);
 });
@@ -342,12 +321,7 @@ test("a subscription outlives a restart", async () => {
   // The restarted server checks expiry before the test clock is pinned again.
   await server.setClock(null);
   const chatgpt = await agent("alex", "chatgpt");
-  await chatgpt.ok("events/subscribe", {
-    name: "inbox.changed",
-    arguments: {},
-    delivery: { mode: "webhook", url: receiver.url, secret: newSecret() },
-    cursor: null,
-  });
+  await chatgpt.ok("events/subscribe", subscription("inbox.changed"));
   await server.restart();
   await alex.post("/api/tasks", { title: "Get the car serviced", next_actor: "agent:chatgpt" });
   await receiver.waitFor(1);
@@ -356,10 +330,7 @@ test("a subscription outlives a restart", async () => {
 test("a subscription lapses unless refreshed", async () => {
   const chatgpt = await agent("alex", "chatgpt");
   const sub = await chatgpt.ok("events/subscribe", {
-    name: "inbox.changed",
-    arguments: {},
-    delivery: { mode: "webhook", url: receiver.url, secret: newSecret() },
-    cursor: null,
+    ...subscription("inbox.changed"),
     ttlMs: 3_600_000,
   });
   expect(sub.refreshBefore).toBe("2026-10-04T23:00:00.000Z");
@@ -394,6 +365,32 @@ test("polling picks up where the last poll left off", async () => {
     cursor: next.cursor,
   });
   expect(quiet.events).toEqual([]);
+});
+
+test("a poll that fills up at the end of a feed page still says there is more", async () => {
+  const chatgpt = await agent("alex", "chatgpt");
+  const poll = (cursor: string | null) =>
+    chatgpt.ok("events/poll", { name: "inbox.changed", arguments: {}, cursor, maxEvents: 1 });
+  const { cursor } = await poll(null);
+  const { task: a } = await alex.post("/api/tasks", {
+    title: "Sweep the chimney",
+    next_actor: "agent:chatgpt",
+  });
+  // Enough unrelated changes to put the second handoff on the feed's next page of 200.
+  for (let i = 0; i < 200; i++) await alex.post("/api/tasks", { title: `Errand ${i}` });
+  const { task: b } = await alex.post("/api/tasks", {
+    title: "Stack the firewood",
+    next_actor: "agent:chatgpt",
+  });
+
+  const first = await poll(cursor);
+  expect(first.events.map((e: any) => e.data.task.id)).toEqual([a.id]);
+  expect(first).toMatchObject({ hasMore: true, nextPollMs: 0, cursor: first.events[0].cursor });
+  const second = await poll(first.cursor);
+  expect(second.events.map((e: any) => e.data.task.id)).toEqual([b.id]);
+  expect(second.hasMore).toBe(false);
+  expect(second.nextPollMs).toBeGreaterThan(0);
+  expect((await poll(second.cursor)).events).toEqual([]);
 });
 
 test("a legacy client is unaffected", async () => {
@@ -588,12 +585,7 @@ test("a client subscribing to the same thing as a declared webhook gets its own 
     { TICKLE_SECRET: newSecret() },
   );
   const muse = await agent("alex", "muse");
-  const sub = await muse.ok("events/subscribe", {
-    name: "inbox.changed",
-    arguments: {},
-    delivery: { mode: "webhook", url: receiver.url, secret: newSecret() },
-    cursor: null,
-  });
+  const sub = await muse.ok("events/subscribe", subscription("inbox.changed"));
   await alex.post("/api/tasks", { title: "Order the firewood", next_actor: "agent:muse" });
   const got = await receiver.waitFor(2);
   const ids = new Set(got.map((r) => r.headers["x-mcp-subscription-id"]));
