@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { Api, TestServer } from "../harness/server.ts";
-import { ok, type Tuit, tuitAs, tuitWithStdin } from "./cli.ts";
+import { ok, type Tuit, tuitAs } from "./cli.ts";
 
 let server: TestServer;
 let alexToken: string;
@@ -294,7 +294,7 @@ test("--brief-file and --note-file read multiline Markdown from files and stdin"
   // Update brief via stdin (heredoc pattern) while passing inline note.
   const stdinBrief = "**Status:** Updated via stdin.\n\n- Option A\n- Option B\n";
   const noted = JSON.parse(
-    await ok(tuitWithStdin(server, alexToken, stdinBrief))(
+    await ok(tuitAs(server, alexToken, stdinBrief))(
       "note",
       id,
       "Investigated options",
@@ -308,7 +308,7 @@ test("--brief-file and --note-file read multiline Markdown from files and stdin"
   expect(noted.task.brief).toBe("**Status:** Updated via stdin.\n\n- Option A\n- Option B");
 
   // Positional "-" reads note text from stdin, and --note-file reads from a file.
-  await ok(tuitWithStdin(server, alexToken, "Line 1\n\n- Bullet from stdin\n"))(
+  await ok(tuitAs(server, alexToken, "Line 1\n\n- Bullet from stdin\n"))(
     "note",
     id,
     "-",
@@ -324,7 +324,7 @@ test("--brief-file and --note-file read multiline Markdown from files and stdin"
 
   // edit and wait accept --brief-file too.
   const edited = JSON.parse(
-    await ok(tuitWithStdin(server, alexToken, "**Status:** Edited via stdin.\n"))(
+    await ok(tuitAs(server, alexToken, "**Status:** Edited via stdin.\n"))(
       "edit",
       id,
       "--brief-file",
@@ -335,7 +335,7 @@ test("--brief-file and --note-file read multiline Markdown from files and stdin"
   expect(edited.task.brief).toBe("**Status:** Edited via stdin.");
 
   const waiting = JSON.parse(
-    await ok(tuitWithStdin(server, alexToken, "**Waiting:** Upstream v1.13.1 release.\n"))(
+    await ok(tuitAs(server, alexToken, "**Waiting:** Upstream v1.13.1 release.\n"))(
       "wait",
       id,
       "--until",
@@ -361,7 +361,7 @@ test("conflicting inline and file flags or double stdin usage fail with usage ex
   expect(bothNote.code).toBe(2);
   expect(bothNote.stderr).toMatch(/either note text or --note-file/);
 
-  const doubleStdin = await tuitWithStdin(server, alexToken, "text")(
+  const doubleStdin = await tuitAs(server, alexToken, "text")(
     "handoff",
     id,
     "me",

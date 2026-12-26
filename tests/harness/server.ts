@@ -192,32 +192,22 @@ export class TestServer {
 
   /** Mint a token through the operator command, exactly as a deployment would. */
   async mintToken(user: string, agent: string, scope: "read" | "write" = "write"): Promise<string> {
-    const { stdout } = await execFileP(
-      process.execPath,
-      ["src/admin.ts", "mint-token", "--user", user, "--agent", agent, "--scope", scope],
-      { cwd: ROOT, env: this.env },
-    );
-    return stdout.trim();
+    return this.admin("mint-token", "--user", user, "--agent", agent, "--scope", scope);
   }
 
   async mintPersonalToken(user: string): Promise<string> {
-    const { stdout } = await execFileP(
-      process.execPath,
-      ["src/admin.ts", "mint-token", "--user", user, "--personal"],
-      { cwd: ROOT, env: this.env },
-    );
-    return stdout.trim();
+    return this.admin("mint-token", "--user", user, "--personal");
   }
 
   async mintDisplayToken(by: string): Promise<string> {
-    const { stdout } = await execFileP(
-      process.execPath,
-      ["src/admin.ts", "mint-display-token", "--by", by],
-      {
-        cwd: ROOT,
-        env: this.env,
-      },
-    );
+    return this.admin("mint-display-token", "--by", by);
+  }
+
+  private async admin(...args: string[]): Promise<string> {
+    const { stdout } = await execFileP(process.execPath, ["src/admin.ts", ...args], {
+      cwd: ROOT,
+      env: this.env,
+    });
     return stdout.trim();
   }
 
