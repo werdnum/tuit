@@ -152,9 +152,9 @@ let taskJSON = #"""
     untagged.area = nil
 
     let list = TaskList(tasks: [base, openHome, doneSec, untagged])
-    #expect(list.inState("active").map(\.id) == [base.id, "open-home", "untagged"])
-    #expect(list.inState("closed").map(\.id) == ["done-sec"])
-    #expect(list.inState("all").count == 4)
+    #expect(list.matching(state: "active", area: nil).map(\.id) == [base.id, "open-home", "untagged"])
+    #expect(list.matching(state: "closed", area: nil).map(\.id) == ["done-sec"])
+    #expect(list.matching(state: "all", area: nil).count == 4)
     #expect(list.matching(state: "open", area: "#Home").map(\.id) == ["open-home"])
     #expect(list.matching(state: "active", area: "none").map(\.id) == ["untagged"])
     #expect(list.matching(state: "closed", area: "security").map(\.id) == ["done-sec"])

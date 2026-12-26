@@ -57,15 +57,6 @@ nonisolated enum Actor: Codable, Hashable, Sendable {
             try c.encode("anyone", forKey: .kind)
         }
     }
-
-    /// The text form the API accepts as input: a user id, "agent:<name>" or "anyone".
-    var input: String {
-        switch self {
-        case .user(let u): u
-        case .agent(let a): "agent:\(a)"
-        case .anyone: "anyone"
-        }
-    }
 }
 
 nonisolated struct Recurrence: Codable, Hashable, Sendable {
@@ -218,10 +209,6 @@ enum BrowseState: String, CaseIterable, Identifiable, Codable, Hashable {
 
     var emptyWord: String {
         self == .all ? "" : rawValue
-    }
-
-    var isActiveOnly: Bool {
-        self == .active || self == .open || self == .waiting
     }
 }
 
@@ -506,10 +493,6 @@ struct TaskList: Codable {
     var tasks: [TaskItem]
 
     // Both saved and fallback results need client-side state/area filtering.
-    func inState(_ state: String) -> [TaskItem] {
-        tasks.filter { $0.matches(state: state) }
-    }
-
     func matching(state: String?, area: String?) -> [TaskItem] {
         tasks.filter { task in
             (state.map { task.matches(state: $0) } ?? true) && task.matches(area: area)
