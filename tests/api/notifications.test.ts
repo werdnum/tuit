@@ -361,6 +361,14 @@ describe("web push", () => {
     await turnOn(alex, "alex-laptop");
     expect(await alex.post("/api/notifications/test")).toEqual({ sent: 2, failed: 0 });
     expect((await pushes("alex-laptop", 1))[0]?.body).toMatch(/working/);
+
+    // A subscription that is gone counts as failed once, then is forgotten; one the push
+    // service only refused is tried again.
+    push.status.set("alex-phone", 410);
+    push.status.set("alex-laptop", 500);
+    expect(await alex.post("/api/notifications/test")).toEqual({ sent: 0, failed: 2 });
+    push.status.delete("alex-laptop");
+    expect(await alex.post("/api/notifications/test")).toEqual({ sent: 1, failed: 0 });
   });
 
   test("nothing is repeated after a restart", async () => {
