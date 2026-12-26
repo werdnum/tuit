@@ -3,12 +3,27 @@ import XCTest
 nonisolated final class OfflineUITests: XCTestCase {
     struct Config: Decodable { var base: String; var token: String; var taskID: String }
 
+    private func fixtureConfig() async throws -> Config {
+        let url = URL(string: "http://localhost:18089/config")!
+        let required = ProcessInfo.processInfo.environment["TUIT_OFFLINE_FIXTURE_REQUIRED"] == "1"
+        let (data, response): (Data, URLResponse)
+        if required {
+            (data, response) = try await URLSession.shared.data(from: url)
+        } else {
+            guard let result = try? await URLSession.shared.data(from: url) else {
+                throw XCTSkip("Run npm run test:ios:offline for the real-backend offline UI test")
+            }
+            (data, response) = result
+        }
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(Config.self, from: data)
+    }
+
     @MainActor func testOfflineColdLaunchCaptureAndReconnect() async throws {
         continueAfterFailure = false
-        guard let (data, _) = try? await URLSession.shared.data(from: URL(string: "http://localhost:18089/config")!) else {
-            throw XCTSkip("Run npm run test:ios:offline for the real-backend offline UI test")
-        }
-        let config = try JSONDecoder().decode(Config.self, from: data)
+        let config = try await fixtureConfig()
         func mode(_ value: String) async throws {
             _ = try await URLSession.shared.data(from: URL(string: config.base + "/mode/" + value)!)
         }
@@ -70,10 +85,7 @@ nonisolated final class OfflineUITests: XCTestCase {
 
     @MainActor func testBrowseTasksAndAreaBridges() async throws {
         continueAfterFailure = false
-        guard let (data, _) = try? await URLSession.shared.data(from: URL(string: "http://localhost:18089/config")!) else {
-            throw XCTSkip("Run npm run test:ios:offline for the real-backend UI test")
-        }
-        let config = try JSONDecoder().decode(Config.self, from: data)
+        let config = try await fixtureConfig()
         func request(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
             var req = URLRequest(url: URL(string: config.base + path)!)
             req.httpMethod = method
@@ -145,10 +157,7 @@ nonisolated final class OfflineUITests: XCTestCase {
 
     @MainActor func testTaskPartsDisplayNavigationAndCreation() async throws {
         continueAfterFailure = false
-        guard let (data, _) = try? await URLSession.shared.data(from: URL(string: "http://localhost:18089/config")!) else {
-            throw XCTSkip("Run npm run test:ios:offline for the real-backend UI test")
-        }
-        let config = try JSONDecoder().decode(Config.self, from: data)
+        let config = try await fixtureConfig()
         func request(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
             var req = URLRequest(url: URL(string: config.base + path)!)
             req.httpMethod = method
