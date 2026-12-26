@@ -24,25 +24,18 @@ nonisolated struct AreaEntity: AppEntity, Hashable, Sendable {
 
 nonisolated struct AreaEntityQuery: EntityQuery {
     func entities(for identifiers: [String]) async throws -> [AreaEntity] {
-        let available = allOptions()
-        return identifiers.compactMap { id in
-            if id.isEmpty { return .all }
-            return available.first(where: { $0.id == id })
-                ?? AreaEntity(id: id, name: areaDisplayName(id))
+        identifiers.map { id in
+            id.isEmpty ? .all : AreaEntity(id: id, name: areaDisplayName(id))
         }
     }
 
     func suggestedEntities() async throws -> [AreaEntity] {
-        allOptions()
+        let areas = WidgetSnapshotStore.shared.knownAreas()
+        return [.all] + areas.map { AreaEntity(id: $0, name: areaDisplayName($0)) }
     }
 
     func defaultResult() async -> AreaEntity? {
         .all
-    }
-
-    private func allOptions() -> [AreaEntity] {
-        let areas = WidgetSnapshotStore.shared.knownAreas()
-        return [.all] + areas.map { AreaEntity(id: $0, name: areaDisplayName($0)) }
     }
 }
 
@@ -93,36 +86,26 @@ struct CompleteTaskFromWidgetIntent: AppIntent {
                 "/tasks/\(taskID)/complete",
                 CompleteBody(expectedRevision: expectedRevision)
             )
-            // Refresh both unfiltered Now (when needed) and this widget's area snapshot.
-            let query = area.flatMap { $0.isEmpty ? nil : ["area": $0] } ?? [:]
-            if let fresh: NowView = try? await api.get("/now", query: query) {
-                let existing = WidgetSnapshotStore.shared.load(area: area)
-                let snap = WidgetNowSnapshot.from(
-                    now: fresh,
-                    serverURL: serverString,
-                    timezone: existing?.timezone
-                )
-                WidgetSnapshotStore.shared.save(snap)
+            // Refresh this widget's area snapshot and, when narrowed, unfiltered Now as well.
+            let refreshAreas: [String?] = area.map { [$0, nil] } ?? [nil]
+            for refreshArea in refreshAreas {
+                let query = refreshArea.flatMap { $0.isEmpty ? nil : ["area": $0] } ?? [:]
+                if let fresh: NowView = try? await api.get("/now", query: query) {
+                    let existing = WidgetSnapshotStore.shared.load(area: refreshArea)
+                    let snap = WidgetNowSnapshot.from(
+                        now: fresh,
+                        serverURL: serverString,
+                        timezone: existing?.timezone
+                    )
+                    WidgetSnapshotStore.shared.save(snap)
+                }
+                WidgetPageStore.shared.clearPendingPageTurn(area: refreshArea)
             }
-            if area != nil, let allNow: NowView = try? await api.get("/now") {
-                let existing = WidgetSnapshotStore.shared.load(area: nil)
-                let snap = WidgetNowSnapshot.from(
-                    now: allNow,
-                    serverURL: serverString,
-                    timezone: existing?.timezone
-                )
-                WidgetSnapshotStore.shared.save(snap)
-            }
-            WidgetPageStore.shared.clearPendingPageTurn(area: area)
-            if area != nil {
-                WidgetPageStore.shared.clearPendingPageTurn(area: nil)
-            }
-            WidgetCenter.shared.reloadAllTimelines()
         } catch {
             WidgetPageStore.shared.clearPendingPageTurn(area: area)
-            // If a conflict or network failure happened, reload timelines so the widget reflects latest state.
-            WidgetCenter.shared.reloadAllTimelines()
         }
+        // Reload timelines on both success and conflict/failure so the widget reflects latest state.
+        WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
 }
