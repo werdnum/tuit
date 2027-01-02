@@ -94,7 +94,10 @@ p { margin: 8px 0; }
 }
 .topbar .title { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; }
 .topbar .date { color: var(--muted); font-size: 15px; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; }
 .iconlink { display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); min-height: var(--tap); color: var(--accent); }
+button.iconlink { background: transparent; padding: 0 6px; font-weight: 400; border-radius: 8px; }
+button.iconlink.small { font-size: 14px; }
 .back { display: inline-flex; align-items: center; min-height: var(--tap); gap: 2px; font-size: 17px; }
 .card { background: var(--card); border-radius: var(--radius); overflow: hidden; }
 .pad { padding: 14px 16px; }
@@ -579,11 +582,40 @@ document.addEventListener("visibilitychange", () => {
   liveConnect();
   if (livePending || Date.now() - shownAt > STALE_MS) { livePending = false; liveRefresh(); }
 });
+async function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.top = "-9999px";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch {}
+  ta.remove();
+  return ok;
+}
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest("[data-copy]");
   if (!b) return;
   const el = document.getElementById(b.dataset.copy);
-  if (el && navigator.clipboard) navigator.clipboard.writeText(el.textContent.trim()).then(() => { b.textContent = "Copied"; });
+  if (!el) return;
+  copyText(el.textContent.trim()).then((ok) => {
+    if (!ok) return;
+    if (!b.dataset.copyLabel) b.dataset.copyLabel = b.textContent;
+    b.textContent = "Copied";
+    if ("copyReset" in b.dataset) {
+      clearTimeout(b._copyTimer);
+      b._copyTimer = setTimeout(() => { b.textContent = b.dataset.copyLabel; }, 2000);
+    }
+  });
 });
 
 // Web Push on the notifications page. Subscribing has to start inside the tap (Safari asks

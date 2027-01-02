@@ -13,6 +13,7 @@ import {
   parseBrowseState,
 } from "../domain/board.ts";
 import { ConflictError, DomainError, NotFoundError, ValidationError } from "../domain/errors.ts";
+import { formatTaskPlainText } from "../domain/export.ts";
 import { visibleSql } from "../domain/tasks.ts";
 import { type Principal, PriorityInput, splitAreaTag, type Task } from "../domain/types.ts";
 import type { Explanation } from "../domain/views.ts";
@@ -331,12 +332,14 @@ export function webRoutes(app: App): Hono<AuthEnv> {
 
   // ---- Task detail
 
-  async function renderDetail(
-    c: WebContext,
-    ctx: Ctx,
-    id: string,
-    opts: { conflictMine?: string } = {},
-  ): Promise<Response> {
+  function taskUrl(id: string): string {
+    const base = app.config.publicUrl.href.endsWith("/")
+      ? app.config.publicUrl.href
+      : `${app.config.publicUrl.href}/`;
+    return new URL(`tasks/${encodeURIComponent(id)}`, base).href;
+  }
+
+  async function loadTaskExport(ctx: Ctx, id: string) {
     const v = await board.view(ctx.me, id);
     const activity = await tasks.activity(ctx.me, id);
     const parts = await tasks.parts(ctx.me, id);
@@ -349,16 +352,45 @@ export function webRoutes(app: App): Hono<AuthEnv> {
         ...(v.task.merged_into ? [v.task.merged_into] : []),
       ].filter((ref) => ref !== id),
     );
+    const blocks = await tasks.waitingOn(ctx.me, id);
+    const mergedFrom = await tasks.mergedFrom(ctx.me, id);
+    const plainText = formatTaskPlainText({
+      task: v.task,
+      status: v.status,
+      activity,
+      users: ctx.users,
+      url: taskUrl(v.task.id),
+      parts,
+      partOf: v.task.parent_id ? (refs.get(v.task.parent_id) ?? null) : null,
+      mergedInto: v.task.merged_into ? (refs.get(v.task.merged_into) ?? null) : null,
+      mergedFrom,
+      waitingOnThis: blocks,
+      waitingOnTask: v.task.waiting?.task_id ? (refs.get(v.task.waiting.task_id) ?? null) : null,
+    });
+    return { v, activity, parts, refs, blocks, mergedFrom, plainText };
+  }
+
+  async function renderDetail(
+    c: WebContext,
+    ctx: Ctx,
+    id: string,
+    opts: { conflictMine?: string } = {},
+  ): Promise<Response> {
+    const { v, activity, parts, refs, blocks, mergedFrom, plainText } = await loadTaskExport(
+      ctx,
+      id,
+    );
     const html = detailPage(ctx, {
       ...v,
       activity,
       refs,
-      blocks: await tasks.waitingOn(ctx.me, id),
-      mergedFrom: await tasks.mergedFrom(ctx.me, id),
+      blocks,
+      mergedFrom,
       parts,
       waitable: (await tasks.list(ctx.me, ["open", "waiting"])).filter(
         (t) => t.id !== id && !(v.task.visibility === "household" && t.visibility === "private"),
       ),
+      plainText,
       showAll: c.req.query("all") === "1",
       picker: app.config.googlePicker,
       agents: await auth.agentNames(),
@@ -370,6 +402,15 @@ export function webRoutes(app: App): Hono<AuthEnv> {
   r.get(
     "/tasks/:id",
     view((c, ctx) => renderDetail(c, ctx, c.req.param("id") as string)),
+  );
+
+  r.get(
+    "/tasks/:id/text",
+    view(async (c, ctx) => {
+      const { plainText } = await loadTaskExport(ctx, c.req.param("id") as string);
+      c.header("Cache-Control", "private, no-store");
+      return c.text(plainText);
+    }),
   );
 
   r.get(

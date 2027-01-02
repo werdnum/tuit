@@ -154,6 +154,8 @@ nonisolated struct TaskItem: Codable, Hashable, Identifiable, Sendable {
     var createdAt: String
     var updatedAt: String
     var createdBy: Author
+    var mergedInto: String? = nil
+    var externalKeys: [String: String]? = nil
 
     var isClosed: Bool { ["done", "expired", "shelved"].contains(state) }
     var isPrivate: Bool { visibility == "private" }
@@ -396,6 +398,55 @@ struct TaskStatus: Codable, Hashable {
     var routine: Routine?
     var snoozedUntil: String?
     var pinned: Bool
+    var priority: String? = nil
+}
+
+nonisolated struct ActivityData: Codable, Hashable, Sendable {
+    nonisolated struct StateTransition: Codable, Hashable, Sendable {
+        var from: String? = nil
+        var to: String? = nil
+    }
+
+    nonisolated struct WaitingInfo: Codable, Hashable, Sendable {
+        var `for`: String? = nil
+    }
+
+    nonisolated struct QuestionInfo: Codable, Hashable, Sendable {
+        var prompt: String? = nil
+    }
+
+    var handedTo: Actor? = nil
+    var state: StateTransition? = nil
+    var waiting: WaitingInfo? = nil
+    var questionAsked: QuestionInfo? = nil
+    var questionAnswer: QuestionInfo? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case handedTo, state, waiting, questionAsked, questionAnswer
+    }
+
+    init(
+        handedTo: Actor? = nil,
+        state: StateTransition? = nil,
+        waiting: WaitingInfo? = nil,
+        questionAsked: QuestionInfo? = nil,
+        questionAnswer: QuestionInfo? = nil
+    ) {
+        self.handedTo = handedTo
+        self.state = state
+        self.waiting = waiting
+        self.questionAsked = questionAsked
+        self.questionAnswer = questionAnswer
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        handedTo = try? c.decodeIfPresent(Actor.self, forKey: .handedTo)
+        state = try? c.decodeIfPresent(StateTransition.self, forKey: .state)
+        waiting = try? c.decodeIfPresent(WaitingInfo.self, forKey: .waiting)
+        questionAsked = try? c.decodeIfPresent(QuestionInfo.self, forKey: .questionAsked)
+        questionAnswer = try? c.decodeIfPresent(QuestionInfo.self, forKey: .questionAnswer)
+    }
 }
 
 struct ActivityEntry: Codable, Hashable, Identifiable {
@@ -405,15 +456,20 @@ struct ActivityEntry: Codable, Hashable, Identifiable {
     var happenedAt: String
     var recordedAt: String
     var author: Author
+    var data: ActivityData? = nil
 }
 
-/// `{task, status}` from every task mutation, plus `parts`, `part_of` and `activity` from GET /api/tasks/:id.
+/// `{task, status}` from every task mutation, plus `parts`, `part_of`, `activity`, and
+/// relations (`waiting_on_this`, `merged_into_task`, `merged_from`) from GET /api/tasks/:id.
 struct TaskView: Codable {
     var task: TaskItem
     var status: TaskStatus
     var parts: [TaskItem]? = nil
     var partOf: TaskRef? = nil
     var activity: [ActivityEntry]? = nil
+    var waitingOnThis: [TaskRef]? = nil
+    var mergedIntoTask: TaskRef? = nil
+    var mergedFrom: [TaskRef]? = nil
 }
 
 nonisolated struct QueueItem: Codable, Hashable, Identifiable, Sendable {

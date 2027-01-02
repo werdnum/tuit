@@ -137,6 +137,8 @@ struct TaskDetailScreen: View {
     @Environment(\.openURL) private var openURL
     let taskId: String
     @State private var model = TaskDetailScreenModel()
+    @State private var copiedText = false
+    @State private var copyFeedbackTask: Task<Void, Never>?
 
     enum Sheet: String, Identifiable {
         case note, handOff, askQuestion, answerOther, waiting, complete, edit, attach, addPart
@@ -161,17 +163,36 @@ struct TaskDetailScreen: View {
         .safeAreaInset(edge: .top) { OfflineBanner() }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if let task = model.view?.task {
-                    if !task.isClosed {
+                if let view = model.view {
+                    if !view.task.isClosed {
                         Button { model.sheet = .edit } label: {
                             Label("Edit", systemImage: "pencil")
                         }
                         .accessibilityIdentifier("task-edit-button")
                     }
-                    TaskShareButton(task: task)
+                    TaskCopyPlainTextButton(view: view, copied: copiedText) {
+                        showCopiedFeedback()
+                    }
+                    TaskShareButton(task: view.task)
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if copiedText {
+                Label("Copied task as plain text", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.accentColor.gradient, in: Capsule())
+                    .shadow(radius: 6, y: 2)
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .accessibilityIdentifier("task-copied-toast")
+            }
+        }
+        .animation(.default, value: copiedText)
+        .onDisappear { copyFeedbackTask?.cancel() }
         .errorBanner(Binding(
             get: { model.view == nil ? nil : model.error },
             set: { model.error = $0 }
@@ -682,6 +703,16 @@ struct TaskDetailScreen: View {
 
     private func mutate(_ fn: (API, TaskItem) async throws -> TaskView) async {
         await model.mutate(taskId: taskId, session: session, fn)
+    }
+
+    private func showCopiedFeedback() {
+        copiedText = true
+        copyFeedbackTask?.cancel()
+        copyFeedbackTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            copiedText = false
+        }
     }
 }
 
