@@ -546,6 +546,8 @@ export function detailPage(
     parts: Task[];
     /** Active tasks this one may wait on. */
     waitable: Task[];
+    /** Full plain-text export of the task for copying into an agent or external tool. */
+    plainText: string;
   },
 ): Html {
   const { task: t, status: s } = d;
@@ -879,8 +881,9 @@ export function detailPage(
     tab: null,
     flash: ctx.flash,
     live: ctx.live,
-    top: html`${backLink("/", "Now")}<a class="iconlink small" href="${self}/inspect">Inspect</a>`,
+    top: html`${backLink("/", "Now")}<div class="topbar-actions"><button type="button" class="iconlink small" data-copy="task-plain-text" data-copy-reset aria-label="Copy task as plain text">Copy text</button><a class="iconlink small" href="${self}/inspect">Inspect</a></div>`,
     body: html`
+      <pre id="task-plain-text" hidden>${d.plainText}</pre>
       <h1>${t.title}</h1>
       <div>${stateBadge(t)} ${areaBadgeLink(t)} ${privateBadge(t)} ${s.priority !== "P1" ? html`<span class="badge" data-priority-badge>${s.priority}</span>` : ""}</div>
       ${parent ? html`<p class="small muted" data-part-of>Part of <a href="/tasks/${parent.id}">${parent.title}</a></p>` : ""}
@@ -1094,6 +1097,7 @@ function moreSection(ctx: Ctx, t: Task, isOwner: boolean): Html {
         <label class="field"><span>N days</span><input type="number" name="every_days" min="1" max="3650" inputmode="numeric" value="${t.recurrence?.every_days ?? 7}"></label>
         <button class="wide">Save routine</button>
       </form>
+      <p><a class="btn quiet wide" href="${self}/text">View as plain text</a></p>
       <p><a class="btn quiet wide" href="${self}/inspect">Inspect everything</a></p>
     </div>
   </details>`;

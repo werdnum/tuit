@@ -495,3 +495,335 @@ let taskJSON = #"""
     #expect(json["hidden_by_default"] is NSNull)
     #expect(json["scope"] as? String == "user")
 }
+
+@Test func plainTextExportFormatsFullTaskAndMatchesHouseholdTimezone() throws {
+    let payload = #"""
+    {
+      "task": {
+        "id": "mygvj5ep",
+        "seq": 1,
+        "title": "Ring the vet about Milo",
+        "brief": "**Milo** needs a dental.\n\n- call before 5",
+        "next_action": "Call before 5pm",
+        "done_means": "Dental appointment confirmed",
+        "owner": "alex",
+        "visibility": "private",
+        "next_actor": {"kind": "user", "user": "alex"},
+        "actor_since": "2026-09-29T23:01:39.147Z",
+        "state": "waiting",
+        "close_reason": "",
+        "closed_at": null,
+        "waiting": {
+          "kind": "reply",
+          "for": "vet",
+          "task_id": null,
+          "since": "2026-09-29T23:15:00.000Z",
+          "follow_up": {"date": "2026-10-01"}
+        },
+        "available_from": {"date": "2026-09-30"},
+        "available_rule": null,
+        "target": {"date": "2026-10-01"},
+        "target_rule": null,
+        "deadline": {"at": "2026-10-02T07:00:00.000Z"},
+        "expires": {"date": "2026-10-10"},
+        "area": "home",
+        "parent_id": "trip1234",
+        "merged_into": null,
+        "external_keys": {"z_key": "last", "a_key": "first"},
+        "requires": ["phone", "business_hours"],
+        "prefers": ["morning"],
+        "recurrence": {"mode": "after_completion", "every_days": 90},
+        "attachments": [
+          {
+            "id": "att1",
+            "url": "https://drive.google.com/file/d/123",
+            "title": "Vet estimate",
+            "mime_type": "application/pdf",
+            "added_at": "2026-09-29T23:05:00.000Z"
+          },
+          {
+            "id": "att2",
+            "url": "https://example.com/clinic",
+            "title": "https://example.com/clinic",
+            "mime_type": "",
+            "added_at": "2026-09-29T23:06:00.000Z"
+          }
+        ],
+        "question": {
+          "prompt": "Book 10am or wait for a second quote?",
+          "options": [
+            {"label": "Book 10am", "description": "$180", "recommended": true},
+            {"label": "Wait"}
+          ],
+          "return_to": {"kind": "agent", "agent": "claude"},
+          "asked_at": "2026-09-30T00:05:00.000Z",
+          "asked_by": {"user": "alex", "agent": "claude"}
+        },
+        "last_done_at": "2026-07-01T00:00:00.000Z",
+        "last_skip_at": null,
+        "claim": {
+          "id": "c1",
+          "agent": "claude",
+          "user": "alex",
+          "expires_at": "2026-09-30T02:00:00.000Z",
+          "side_effects": true
+        },
+        "revision": 4,
+        "created_at": "2026-09-29T23:01:39.147Z",
+        "updated_at": "2026-09-30T00:05:00.000Z",
+        "created_by": {"user": "alex", "agent": null}
+      },
+      "status": {
+        "available": false,
+        "held": "waiting",
+        "label": "deadline tomorrow",
+        "urgent": "deadline tomorrow",
+        "follow_up_due": false,
+        "claim_lapsed": false,
+        "routine": {"due_at": "2026-09-29T00:00:00.000Z", "stale": false, "label": "due yesterday"},
+        "snoozed_until": "2026-10-01T22:00:00.000Z",
+        "priority": "P0",
+        "pinned": true
+      },
+      "parts": [
+        {
+          "id": "part0001",
+          "title": "Find vet phone number",
+          "brief": "",
+          "next_action": "",
+          "done_means": "",
+          "owner": "alex",
+          "visibility": "household",
+          "next_actor": {"kind": "user", "user": "alex"},
+          "actor_since": "2026-09-29T23:01:39.147Z",
+          "state": "done",
+          "close_reason": "",
+          "closed_at": "2026-09-30T00:00:00.000Z",
+          "waiting": null,
+          "available_from": null,
+          "target": null,
+          "deadline": null,
+          "expires": null,
+          "area": "home",
+          "requires": [],
+          "prefers": [],
+          "recurrence": null,
+          "attachments": [],
+          "last_done_at": null,
+          "last_skip_at": null,
+          "claim": null,
+          "revision": 2,
+          "created_at": "2026-09-29T23:01:39.147Z",
+          "updated_at": "2026-09-30T00:00:00.000Z",
+          "created_by": {"user": "alex", "agent": null}
+        },
+        {
+          "id": "part0002",
+          "title": "Check pet insurance cover",
+          "brief": "",
+          "next_action": "Check policy PDF",
+          "done_means": "",
+          "owner": "alex",
+          "visibility": "household",
+          "next_actor": {"kind": "user", "user": "sam"},
+          "actor_since": "2026-09-29T23:01:39.147Z",
+          "state": "open",
+          "close_reason": "",
+          "closed_at": null,
+          "waiting": null,
+          "available_from": null,
+          "target": null,
+          "deadline": null,
+          "expires": null,
+          "area": "home",
+          "requires": [],
+          "prefers": [],
+          "recurrence": null,
+          "attachments": [],
+          "last_done_at": null,
+          "last_skip_at": null,
+          "claim": null,
+          "revision": 1,
+          "created_at": "2026-09-29T23:01:39.147Z",
+          "updated_at": "2026-09-29T23:01:39.147Z",
+          "created_by": {"user": "alex", "agent": null}
+        }
+      ],
+      "part_of": {"id": "trip1234", "title": "Prepare for trip", "state": "open"},
+      "merged_into_task": null,
+      "merged_from": [{"id": "old12345", "title": "Call vet clinic", "state": "expired"}],
+      "waiting_on_this": [{"id": "carr1234", "title": "Buy pet carrier", "state": "waiting"}],
+      "activity": [
+        {
+          "id": 1,
+          "task_id": "mygvj5ep",
+          "kind": "created",
+          "body": "",
+          "data": {},
+          "happened_at": "2026-09-29T23:01:39.147Z",
+          "recorded_at": "2026-09-29T23:01:39.147Z",
+          "author": {"user": "alex", "agent": null}
+        },
+        {
+          "id": 2,
+          "task_id": "mygvj5ep",
+          "kind": "note",
+          "body": "Called, no answer",
+          "data": {"state": {"from": "open", "to": "waiting"}, "waiting": {"for": "vet"}},
+          "happened_at": "2026-09-29T23:15:00.000Z",
+          "recorded_at": "2026-09-29T23:15:00.000Z",
+          "author": {"user": "alex", "agent": null}
+        },
+        {
+          "id": 3,
+          "task_id": "mygvj5ep",
+          "kind": "research",
+          "body": "Found two nearby vets.",
+          "data": {"handed_to": {"kind": "user", "user": "alex"}},
+          "happened_at": "2026-09-30T00:00:00.000Z",
+          "recorded_at": "2026-09-30T00:00:00.000Z",
+          "author": {"user": "alex", "agent": "claude"}
+        }
+      ]
+    }
+    """#
+
+    let view = try API.decoder.decode(TaskView.self, from: Data(payload.utf8))
+    let names = ["alex": "Alex", "sam": "Sam"]
+    let sydney = try #require(TimeZone(identifier: "Australia/Sydney"))
+    let out = TaskSharing.plainText(
+        view,
+        server: "https://tuit.example.com/",
+        userName: { names[$0] ?? $0 },
+        zone: sydney
+    )
+
+    #expect(out.contains("# Ring the vet about Milo"))
+    #expect(out.contains("ID: mygvj5ep (rev 4)"))
+    #expect(out.contains("URL: https://tuit.example.com/tasks/mygvj5ep"))
+    #expect(out.contains("State: waiting"))
+    #expect(out.contains("Area: #home"))
+    #expect(out.contains("Visibility: private"))
+    #expect(out.contains("Priority: P0"))
+    #expect(out.contains("Status: deadline tomorrow"))
+    #expect(out.contains("Snoozed until: 2026-10-02 08:00 +10:00"))
+    #expect(out.contains("Next: Alex — Call before 5pm"))
+    #expect(out.contains("Owner: Alex"))
+    #expect(out.contains("Done means: Dental appointment confirmed"))
+    #expect(out.contains("Waiting: for vet (since 2026-09-30 09:15 +10:00; follow up 2026-10-01 (all day))"))
+    #expect(out.contains("Part of: Prepare for trip (trip1234)"))
+    #expect(out.contains("Merged from: Call vet clinic (old12345)"))
+    #expect(out.contains("Waiting on this: Buy pet carrier (carr1234)"))
+    #expect(out.contains("Routine: every 90 days after completion (last done 2026-07-01 10:00 +10:00 · due yesterday)"))
+    #expect(out.contains("Requires: phone, business_hours"))
+    #expect(out.contains("Prefers: morning"))
+    #expect(out.contains("Available from: 2026-09-30 (all day)"))
+    #expect(out.contains("Target: 2026-10-01 (all day)"))
+    #expect(out.contains("Deadline: 2026-10-02 17:00 +10:00"))
+    #expect(out.contains("Expires: 2026-10-10 (all day)"))
+    #expect(out.contains("Claim: agent:claude until 2026-09-30 12:00 +10:00 (side effects)"))
+    #expect(out.contains("External keys:\n- a_key: first\n- z_key: last"))
+    #expect(out.contains("## Question\n\nBook 10am or wait for a second quote?\nReturns to: agent:claude\n\nOptions:\n- Book 10am (recommended) — $180\n- Wait"))
+    #expect(out.contains("## Brief\n\n**Milo** needs a dental.\n\n- call before 5"))
+    #expect(out.contains("## Parts\n\n- [x] Find vet phone number (part0001, done)\n- [ ] Check pet insurance cover (part0002, open, next: Sam — Check policy PDF)"))
+    #expect(out.contains("## Attachments\n\n- Vet estimate: https://drive.google.com/file/d/123\n- https://example.com/clinic"))
+    #expect(out.contains("### 2026-09-30 09:01 +10:00 · Alex · created"))
+    #expect(out.contains("### 2026-09-30 09:15 +10:00 · Alex · note (waiting for vet)\nCalled, no answer"))
+    #expect(out.contains("### 2026-09-30 10:00 +10:00 · agent:claude (for Alex) · research (handed to Alex)\nFound two nearby vets."))
+}
+
+@Test func plainTextExportOmitsURLForUnsyncedCapturesAndFormatsUTCWithNumericOffset() throws {
+    var view = try API.decoder.decode(TaskView.self, from: Data(taskJSON.utf8))
+    view.task.id = "local-123"
+    view.task.state = "done"
+    view.task.closedAt = "2026-10-01T04:30:00.000Z"
+    view.task.closeReason = "Done locally"
+    view.task.waiting = nil
+    view.task.area = nil
+    view.task.deadline = nil
+    view.task.brief = ""
+    view.activity = []
+
+    let out = TaskSharing.plainText(
+        view,
+        server: "https://tuit.example.com",
+        userName: { $0 == "alex" ? "Alex" : $0 },
+        zone: TimeZone(secondsFromGMT: 0)!
+    )
+
+    #expect(!out.contains("URL:"))
+    #expect(out.contains("State: done (closed 2026-10-01 04:30 +00:00 — Done locally)"))
+    #expect(!out.contains("\nNext:"))
+    #expect(out.contains("Created: 2026-09-29 23:01 +00:00 by Alex"))
+}
+
+@Test func markdownSegmentsCoalesceMultiParagraphProseForContinuousSelection() {
+    let md = """
+    First paragraph with **bold** and `code`.
+
+    ## Section heading
+
+    Second paragraph with a [link](https://example.com).
+
+    - Bullet one
+    - [x] Done item
+    1. Numbered item
+
+    > Quoted detail
+
+    ```
+    echo hello
+    ```
+
+    | Col | Val |
+    | --- | --- |
+    | A | 1 |
+
+    Trailing paragraph after table.
+
+    <details>
+    <summary>More</summary>
+
+    Inside details.
+
+    </details>
+    """
+
+    let blocks = MarkdownParser.parse(md)
+    let segments = MarkdownSegment.group(blocks)
+    #expect(segments.count == 4)
+
+    guard case .prose(let leadingProse) = segments[0] else {
+        Issue.record("Expected leading prose segment")
+        return
+    }
+    #expect(leadingProse.count == 6)
+
+    let attr = MarkdownAttributedBuilder.build(blocks: leadingProse)
+    let text = attr.string
+    #expect(text.contains("First paragraph with bold and code."))
+    #expect(text.contains("Section heading"))
+    #expect(text.contains("Second paragraph with a link."))
+    #expect(text.contains("•\tBullet one"))
+    #expect(text.contains("☑\tDone item"))
+    #expect(text.contains("1.\tNumbered item"))
+    #expect(text.contains("Quoted detail"))
+    #expect(text.contains("echo hello"))
+
+    // Link attribute is preserved in the combined NSAttributedString.
+    let linkRange = (text as NSString).range(of: "link")
+    #expect(linkRange.location != NSNotFound)
+    #expect(attr.attribute(.link, at: linkRange.location, effectiveRange: nil) as? URL == URL(string: "https://example.com"))
+
+    if case .table = segments[1] {} else { Issue.record("Expected table segment") }
+    if case .prose(let trailing) = segments[2] {
+        #expect(trailing == [.paragraph("Trailing paragraph after table.")])
+    } else {
+        Issue.record("Expected trailing prose segment")
+    }
+    if case .details(let summary, _) = segments[3] {
+        #expect(summary == "More")
+    } else {
+        Issue.record("Expected details segment")
+    }
+}
