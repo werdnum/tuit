@@ -756,3 +756,74 @@ let taskJSON = #"""
     #expect(!out.contains("\nNext:"))
     #expect(out.contains("Created: 2026-09-29 23:01 +00:00 by Alex"))
 }
+
+@Test func markdownSegmentsCoalesceMultiParagraphProseForContinuousSelection() {
+    let md = """
+    First paragraph with **bold** and `code`.
+
+    ## Section heading
+
+    Second paragraph with a [link](https://example.com).
+
+    - Bullet one
+    - [x] Done item
+    1. Numbered item
+
+    > Quoted detail
+
+    ```
+    echo hello
+    ```
+
+    | Col | Val |
+    | --- | --- |
+    | A | 1 |
+
+    Trailing paragraph after table.
+
+    <details>
+    <summary>More</summary>
+
+    Inside details.
+
+    </details>
+    """
+
+    let blocks = MarkdownParser.parse(md)
+    let segments = MarkdownSegment.group(blocks)
+    #expect(segments.count == 4)
+
+    guard case .prose(let leadingProse) = segments[0] else {
+        Issue.record("Expected leading prose segment")
+        return
+    }
+    #expect(leadingProse.count == 6)
+
+    let attr = MarkdownAttributedBuilder.build(blocks: leadingProse)
+    let text = attr.string
+    #expect(text.contains("First paragraph with bold and code."))
+    #expect(text.contains("Section heading"))
+    #expect(text.contains("Second paragraph with a link."))
+    #expect(text.contains("•\tBullet one"))
+    #expect(text.contains("☑\tDone item"))
+    #expect(text.contains("1.\tNumbered item"))
+    #expect(text.contains("Quoted detail"))
+    #expect(text.contains("echo hello"))
+
+    // Link attribute is preserved in the combined NSAttributedString.
+    let linkRange = (text as NSString).range(of: "link")
+    #expect(linkRange.location != NSNotFound)
+    #expect(attr.attribute(.link, at: linkRange.location, effectiveRange: nil) as? URL == URL(string: "https://example.com"))
+
+    if case .table = segments[1] {} else { Issue.record("Expected table segment") }
+    if case .prose(let trailing) = segments[2] {
+        #expect(trailing == [.paragraph("Trailing paragraph after table.")])
+    } else {
+        Issue.record("Expected trailing prose segment")
+    }
+    if case .details(let summary, _) = segments[3] {
+        #expect(summary == "More")
+    } else {
+        Issue.record("Expected details segment")
+    }
+}

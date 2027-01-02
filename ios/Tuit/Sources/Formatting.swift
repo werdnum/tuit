@@ -1,5 +1,8 @@
 import Foundation
 import SwiftUI
+#if canImport(UIKit) && !os(watchOS)
+import UIKit
+#endif
 
 enum Household {
     /// Calendar dates from the server are days in the household's zone, not the phone's. Set
@@ -433,31 +436,420 @@ enum MarkdownParser {
     }
 }
 
+enum MarkdownTextStyle: Equatable, Sendable {
+    case body
+    case callout
+}
+
+/// Groups consecutive prose blocks so iOS renders them inside one selectable `UITextView`,
+/// allowing drag-handle selection across paragraphs, headings, lists, blockquotes and code blocks,
+/// while keeping interactive `<details>` disclosures and horizontally scrolling tables intact.
+enum MarkdownSegment: Equatable, Sendable {
+    case prose([MarkdownBlock])
+    case table(headers: [String], rows: [[String]])
+    case details(summary: String, body: [MarkdownBlock])
+
+    static func group(_ blocks: [MarkdownBlock]) -> [MarkdownSegment] {
+        var segments: [MarkdownSegment] = []
+        var prose: [MarkdownBlock] = []
+        func flush() {
+            if !prose.isEmpty {
+                segments.append(.prose(prose))
+                prose = []
+            }
+        }
+        for block in blocks {
+            switch block {
+            case .table(let headers, let rows):
+                flush()
+                segments.append(.table(headers: headers, rows: rows))
+            case .details(let summary, let body):
+                flush()
+                segments.append(.details(summary: summary, body: body))
+            default:
+                prose.append(block)
+            }
+        }
+        flush()
+        return segments
+    }
+}
+
+#if canImport(UIKit) && !os(watchOS)
+enum MarkdownAttributedBuilder {
+    static func build(blocks: [MarkdownBlock], style: MarkdownTextStyle = .body) -> NSAttributedString {
+        let baseFont = preferredFont(for: style)
+        let out = NSMutableAttributedString()
+        for (index, block) in blocks.enumerated() {
+            let isFirst = index == 0
+            let isLast = index == blocks.count - 1
+            if !isFirst {
+                out.append(NSAttributedString(string: "\n"))
+            }
+            append(block, to: out, baseFont: baseFont, isFirst: isFirst, isLast: isLast)
+        }
+        return out
+    }
+
+    static func plain(_ text: String, style: MarkdownTextStyle = .body, weight: UIFont.Weight? = nil) -> NSAttributedString {
+        var font = preferredFont(for: style)
+        if let weight, weight == .semibold || weight == .bold {
+            font = fontWithTraits(font, traits: .traitBold)
+        }
+        return NSAttributedString(
+            string: text,
+            attributes: [.font: font, .foregroundColor: UIColor.label]
+        )
+    }
+
+    private static func preferredFont(for style: MarkdownTextStyle) -> UIFont {
+        switch style {
+        case .body: UIFont.preferredFont(forTextStyle: .body)
+        case .callout: UIFont.preferredFont(forTextStyle: .callout)
+        }
+    }
+
+    private static func fontWithTraits(_ base: UIFont, traits: UIFontDescriptor.SymbolicTraits) -> UIFont {
+        let combined = base.fontDescriptor.symbolicTraits.union(traits)
+        guard let desc = base.fontDescriptor.withSymbolicTraits(combined) else { return base }
+        return UIFont(descriptor: desc, size: base.pointSize)
+    }
+
+    private static func inlineAttributed(
+        _ markdown: String,
+        baseFont: UIFont,
+        color: UIColor
+    ) -> NSMutableAttributedString {
+        let parsed = Fmt.inlineMarkdown(markdown)
+        let out = NSMutableAttributedString()
+        for run in parsed.runs {
+            let slice = String(parsed[run.range].characters)
+            let intent = run.inlinePresentationIntent ?? []
+            var runFont = baseFont
+            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: color]
+            if intent.contains(.code) {
+                let codeSize = max(baseFont.pointSize * 0.9, 12)
+                runFont = UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
+                attrs[.backgroundColor] = UIColor.secondarySystemFill
+            } else {
+                var traits: UIFontDescriptor.SymbolicTraits = []
+                if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
+                if intent.contains(.emphasized) { traits.insert(.traitItalic) }
+                if !traits.isEmpty { runFont = fontWithTraits(baseFont, traits: traits) }
+            }
+            attrs[.font] = runFont
+            if intent.contains(.strikethrough) {
+                attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            }
+            if let link = run.link {
+                attrs[.link] = link
+            }
+            out.append(NSAttributedString(string: slice, attributes: attrs))
+        }
+        return out
+    }
+
+    private static func append(
+        _ block: MarkdownBlock,
+        to out: NSMutableAttributedString,
+        baseFont: UIFont,
+        isFirst: Bool,
+        isLast: Bool
+    ) {
+        switch block {
+        case .heading(let level, let text):
+            let headingFont = level <= 2
+                ? UIFont.preferredFont(forTextStyle: .headline)
+                : fontWithTraits(UIFont.preferredFont(forTextStyle: .subheadline), traits: .traitBold)
+            let attr = inlineAttributed(text, baseFont: headingFont, color: .label)
+            let p = NSMutableParagraphStyle()
+            p.paragraphSpacingBefore = isFirst ? 0 : 4
+            p.paragraphSpacing = isLast ? 0 : 6
+            attr.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: attr.length))
+            out.append(attr)
+
+        case .paragraph(let text):
+            let attr = inlineAttributed(text, baseFont: baseFont, color: .label)
+            let p = NSMutableParagraphStyle()
+            p.paragraphSpacing = isLast ? 0 : 10
+            attr.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: attr.length))
+            out.append(attr)
+
+        case .list(let items):
+            for (itemIndex, item) in items.enumerated() {
+                if itemIndex > 0 { out.append(NSAttributedString(string: "\n")) }
+                let isLastItem = itemIndex == items.count - 1
+                let indentPts = CGFloat(item.indent) * 14
+                let marker: String
+                let markerColor: UIColor
+                switch item.marker {
+                case .bullet:
+                    marker = "•\t"
+                    markerColor = .secondaryLabel
+                case .ordered(let label):
+                    marker = "\(label)\t"
+                    markerColor = .secondaryLabel
+                case .task(let done):
+                    marker = done ? "☑\t" : "☐\t"
+                    markerColor = done ? .tintColor : .secondaryLabel
+                }
+                let textIndent = indentPts + 20
+                let lines = item.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                for (lineIndex, lineText) in lines.enumerated() {
+                    if lineIndex > 0 { out.append(NSAttributedString(string: "\n")) }
+                    let lineAttr = NSMutableAttributedString()
+                    if lineIndex == 0 {
+                        lineAttr.append(NSAttributedString(
+                            string: marker,
+                            attributes: [.font: baseFont, .foregroundColor: markerColor]
+                        ))
+                    }
+                    lineAttr.append(inlineAttributed(lineText, baseFont: baseFont, color: .label))
+                    let p = NSMutableParagraphStyle()
+                    p.firstLineHeadIndent = lineIndex == 0 ? indentPts : textIndent
+                    p.headIndent = textIndent
+                    p.tabStops = [NSTextTab(textAlignment: .left, location: textIndent)]
+                    if lineIndex == lines.count - 1 {
+                        p.paragraphSpacing = isLastItem ? (isLast ? 0 : 10) : 5
+                    }
+                    lineAttr.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: lineAttr.length))
+                    out.append(lineAttr)
+                }
+            }
+
+        case .codeBlock(let code):
+            let codeFont = UIFont.monospacedSystemFont(
+                ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize,
+                weight: .regular
+            )
+            let lines = code.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            for (lineIndex, lineText) in lines.enumerated() {
+                if lineIndex > 0 { out.append(NSAttributedString(string: "\n")) }
+                let p = NSMutableParagraphStyle()
+                p.firstLineHeadIndent = 10
+                p.headIndent = 10
+                if lineIndex == lines.count - 1 {
+                    p.paragraphSpacing = isLast ? 0 : 10
+                }
+                out.append(NSAttributedString(
+                    string: lineText,
+                    attributes: [
+                        .font: codeFont,
+                        .foregroundColor: UIColor.label,
+                        .backgroundColor: UIColor.secondarySystemFill,
+                        .paragraphStyle: p,
+                    ]
+                ))
+            }
+
+        case .blockquote(let text):
+            let attr = inlineAttributed(text, baseFont: baseFont, color: .secondaryLabel)
+            let p = NSMutableParagraphStyle()
+            p.firstLineHeadIndent = 12
+            p.headIndent = 12
+            p.paragraphSpacing = isLast ? 0 : 10
+            attr.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: attr.length))
+            out.append(attr)
+
+        case .divider:
+            let p = NSMutableParagraphStyle()
+            p.paragraphSpacing = isLast ? 0 : 10
+            out.append(NSAttributedString(
+                string: "———",
+                attributes: [
+                    .font: baseFont,
+                    .foregroundColor: UIColor.separator,
+                    .paragraphStyle: p,
+                ]
+            ))
+
+        case .table, .details:
+            break
+        }
+    }
+}
+
+/// Non-scrolling, auto-sizing `UITextView` that gives native iOS text selection (drag handles,
+/// partial/multi-paragraph copy, Select All, and link opening through SwiftUI's `openURL`).
+private struct SelectableAttributedTextView: UIViewRepresentable {
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let attributedText: NSAttributedString
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(openURL: openURL)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isScrollEnabled = false
+        tv.backgroundColor = .clear
+        tv.textContainerInset = .zero
+        tv.textContainer.lineFragmentPadding = 0
+        tv.dataDetectorTypes = [.link]
+        tv.linkTextAttributes = [.foregroundColor: UIColor.tintColor]
+        tv.adjustsFontForContentSizeCategory = true
+        tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tv.setContentHuggingPriority(.required, for: .vertical)
+        tv.delegate = context.coordinator
+        tv.attributedText = attributedText
+        context.coordinator.lastText = attributedText
+        context.coordinator.lastTypeSize = dynamicTypeSize
+        return tv
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        context.coordinator.openURL = openURL
+        if context.coordinator.lastText != attributedText || context.coordinator.lastTypeSize != dynamicTypeSize {
+            uiView.attributedText = attributedText
+            context.coordinator.lastText = attributedText
+            context.coordinator.lastTypeSize = dynamicTypeSize
+            uiView.invalidateIntrinsicContentSize()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? uiView.bounds.width
+        guard width.isFinite, width > 0 else { return nil }
+        let fitting = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(fitting.height))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var openURL: OpenURLAction
+        var lastText: NSAttributedString?
+        var lastTypeSize: DynamicTypeSize?
+
+        init(openURL: OpenURLAction) {
+            self.openURL = openURL
+        }
+
+        func textView(
+            _ textView: UITextView,
+            primaryActionFor textItem: UITextItem,
+            defaultAction: UIAction
+        ) -> UIAction? {
+            if case .link(let url) = textItem.content {
+                return Self.makeOpenURLAction(url: url, openURL: openURL)
+            }
+            return defaultAction
+        }
+
+        // Constructed from a nonisolated context so UIKit's ObjC action block never carries a
+        // dynamic MainActor executor check, while still routing the link through SwiftUI's openURL.
+        nonisolated private static func makeOpenURLAction(
+            url: URL,
+            openURL: OpenURLAction
+        ) -> UIAction {
+            UIAction { _ in
+                Task { @MainActor in
+                    openURL(url)
+                }
+            }
+        }
+    }
+}
+
+/// Plain selectable text with full iOS drag-handle selection (partial copy, Select All, links).
+struct SelectablePlainText: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let text: String
+    var style: MarkdownTextStyle = .body
+    var weight: UIFont.Weight? = nil
+
+    var body: some View {
+        let _ = dynamicTypeSize
+        SelectableAttributedTextView(
+            attributedText: MarkdownAttributedBuilder.plain(text, style: style, weight: weight)
+        )
+    }
+}
+#endif
+
 /// Renders GitHub-flavoured Markdown blocks (headings, paragraphs, lists, checklists, code blocks,
 /// blockquotes, tables, dividers and collapsible `<details>` sections) cleanly for mobile reading.
 struct MarkdownView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let blocks: [MarkdownBlock]
+    private let style: MarkdownTextStyle
 
-    init(_ text: String) {
+    init(_ text: String, style: MarkdownTextStyle = .body) {
         self.blocks = MarkdownParser.parse(text)
+        self.style = style
     }
 
-    init(blocks: [MarkdownBlock]) {
+    init(blocks: [MarkdownBlock], style: MarkdownTextStyle = .body) {
         self.blocks = blocks
+        self.style = style
     }
 
     var body: some View {
-        let content = VStack(alignment: .leading, spacing: 10) {
+        #if canImport(UIKit) && !os(watchOS)
+        let _ = dynamicTypeSize
+        let segments = MarkdownSegment.group(blocks)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                segmentView(segment)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #else
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        #if os(watchOS)
-        content
-        #else
-        content.textSelection(.enabled)
         #endif
+    }
+
+    #if canImport(UIKit) && !os(watchOS)
+    @ViewBuilder
+    private func segmentView(_ segment: MarkdownSegment) -> some View {
+        switch segment {
+        case .prose(let proseBlocks):
+            SelectableAttributedTextView(
+                attributedText: MarkdownAttributedBuilder.build(blocks: proseBlocks, style: style)
+            )
+        case .table(let headers, let rows):
+            tableView(headers: headers, rows: rows)
+                .textSelection(.enabled)
+        case .details(let summary, let inner):
+            DisclosureGroup {
+                MarkdownView(blocks: inner, style: style)
+                    .padding(.top, 4)
+            } label: {
+                Text(Fmt.inlineMarkdown(summary))
+                    .fontWeight(.medium)
+            }
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private func tableView(headers: [String], rows: [[String]]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
+                        Text(Fmt.inlineMarkdown(header))
+                            .font(.footnote.weight(.semibold))
+                    }
+                }
+                Divider()
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                            Text(Fmt.inlineMarkdown(cell))
+                                .font(.footnote)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
     }
 
     @ViewBuilder
@@ -497,42 +889,13 @@ struct MarkdownView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         case .table(let headers, let rows):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                    GridRow {
-                        ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                            Text(Fmt.inlineMarkdown(header))
-                                .font(.footnote.weight(.semibold))
-                        }
-                    }
-                    Divider()
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        GridRow {
-                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(Fmt.inlineMarkdown(cell))
-                                    .font(.footnote)
-                            }
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
+            tableView(headers: headers, rows: rows)
         case .details(let summary, let inner):
-            #if os(watchOS)
             VStack(alignment: .leading, spacing: 4) {
                 Text(Fmt.inlineMarkdown(summary))
                     .fontWeight(.medium)
-                MarkdownView(blocks: inner)
+                MarkdownView(blocks: inner, style: style)
             }
-            #else
-            DisclosureGroup {
-                MarkdownView(blocks: inner)
-                    .padding(.top, 4)
-            } label: {
-                Text(Fmt.inlineMarkdown(summary))
-                    .fontWeight(.medium)
-            }
-            #endif
         case .divider:
             Divider()
         }

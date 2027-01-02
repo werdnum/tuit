@@ -284,6 +284,7 @@ struct TaskDetailScreen: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .textSelection(.enabled)
                 if let parent = v.partOf {
                     NavigationLink(value: parent.id) {
                         HStack(spacing: 6) {
@@ -301,7 +302,7 @@ struct TaskDetailScreen: View {
 
             if !t.isClosed, let q = t.question {
                 Section {
-                    Text(q.prompt).font(.headline)
+                    SelectablePlainText(text: q.prompt, style: .body, weight: .semibold)
                     ForEach(q.options) { opt in
                         Button {
                             Task { await mutate { api, t in
@@ -343,13 +344,15 @@ struct TaskDetailScreen: View {
             Section("Next") {
                 LabeledContent("Whose turn", value: session.actorName(t.nextActor).capitalizedFirst)
                 if !t.nextAction.isEmpty {
-                    Text(t.nextAction)
+                    SelectablePlainText(text: t.nextAction)
                 }
                 if let w = t.waiting {
                     LabeledContent("Waiting", value: waitingText(w))
+                        .textSelection(.enabled)
                 }
                 if !t.doneMeans.isEmpty {
                     LabeledContent("Done means", value: t.doneMeans)
+                        .textSelection(.enabled)
                 }
             }
 
@@ -497,6 +500,7 @@ struct TaskDetailScreen: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
+                .textSelection(.enabled)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -516,6 +520,7 @@ struct TaskDetailScreen: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
+                .textSelection(.enabled)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -801,7 +806,7 @@ struct ActivityRow: View {
                 Text(Fmt.ago(entry.happenedAt)).font(.caption).foregroundStyle(.secondary)
             }
             if !entry.body.isEmpty {
-                MarkdownView(entry.body).font(.callout)
+                MarkdownView(entry.body, style: .callout)
             }
         }
         .padding(.vertical, 2)

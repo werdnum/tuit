@@ -34,7 +34,10 @@ nonisolated final class OfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Offline fixture task"].firstMatch.waitForExistence(timeout: 20))
         // Open detail once and wait for its server-backed brief/history to load.
         app.staticTexts["Offline fixture task"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["A saved brief for a flight"].waitForExistence(timeout: 10))
+        let briefText = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "A saved brief for a flight")).firstMatch
+        XCTAssertTrue(briefText.waitForExistence(timeout: 10))
+        app.buttons["task-copy-text-button"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Copied task as plain text"].firstMatch.waitForExistence(timeout: 5))
         app.terminate()
         try await mode("offline")
         app.launchEnvironment["TUIT_RESET_OFFLINE"] = nil
@@ -42,7 +45,7 @@ nonisolated final class OfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Offline fixture task"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Offline · showing saved data"].waitForExistence(timeout: 10))
         app.staticTexts["Offline fixture task"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["A saved brief for a flight"].waitForExistence(timeout: 10))
+        XCTAssertTrue(briefText.waitForExistence(timeout: 10))
         app.navigationBars.buttons.firstMatch.tap()
         let capture = app.descendants(matching: .any).matching(identifier: "capture-field").firstMatch
         guard capture.waitForExistence(timeout: 10) else {

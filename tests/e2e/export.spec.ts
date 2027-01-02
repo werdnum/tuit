@@ -64,6 +64,20 @@ test("copy text puts the full task on the clipboard and stays fresh after edits"
   const updated = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied);
   expect(updated).toContain("Allianz offered 10% off");
 
+  // Regular multi-paragraph selection across the rendered brief works cleanly.
+  const selectedBrief = await page.evaluate(() => {
+    const brief = document.querySelector("[data-brief]");
+    if (!brief) return "";
+    const range = document.createRange();
+    range.selectNodeContents(brief);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    return sel?.toString() ?? "";
+  });
+  expect(selectedBrief).toContain("Compare NRMA and Allianz quotes.");
+  expect(selectedBrief).toContain("Check excess options");
+
   // Plain-text route is also linked from More and matches what was copied.
   await page.locator("summary", { hasText: "More" }).click();
   await expect(page.getByRole("link", { name: "View as plain text" })).toHaveAttribute(
